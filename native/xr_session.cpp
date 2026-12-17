@@ -3631,6 +3631,10 @@ bool XrVideoSession::RenderVideoThroughShader()
 		nitidez = quality_.sharpness;
 	}
 
+	// A full mono layer can use the compositor's sharpening instead of five OES taps.
+	if(layer_settings_supported_ && proj == 0 && !want_stereo && nitidez == Sharpness::Light)
+		sharpen = 0.0f;
+
 	if(stereo_mode_.load() != 0 && !stereo_synthetic_.load()
 			&& (nitidez == Sharpness::Mqsr || nitidez == Sharpness::Auto))
 	{
@@ -4769,7 +4773,10 @@ void XrVideoSession::RenderFrame()
 				&& (render_path_ == RenderPath::Direct
 						|| quality.sharpness == Sharpness::Mqsr
 						|| quality.sharpness == Sharpness::Auto);
-		if(compositor_owns_filter)
+		if(render_path_ == RenderPath::ToneMapped && projection_mode_.load() == 0
+				&& stereo_mode_.load() == 0 && quality.sharpness == Sharpness::Light)
+			layer_settings.layerFlags |= XR_COMPOSITION_LAYER_SETTINGS_NORMAL_SHARPENING_BIT_FB;
+		else if(compositor_owns_filter)
 		{
 			// O bit de sharpening tem forca fixa. Os degraus intermediarios
 			// saem de liga-lo junto com o supersampling, que amacia e devolve

@@ -73,6 +73,9 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private Surface vrSurface;
     private long vrWid = 0;
     private long currentMpvHandle = 0;
+    private String previousVideoSync;
+    private int sourceFps;
+    private long nextCadenceProbe;
     private Handler handler;
     private volatile boolean isRunning = false;
     private volatile boolean initializing = false;
@@ -516,8 +519,6 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             // brightness, contrast, saturation ... all neutral: keep the picture exactly
             // as decoded so it does not dim a few seconds after the session starts.
             xr.setQuality(1, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false);
-            // Ask for 90 Hz when passthrough + AI 3D are both active (leaving Adreno GPU
-            // headroom for ZipDepth inference), and 120 Hz otherwise.
             xr.setPassthrough(passthrough);
             alignPanelRate();
             xr.setVideoLayerEnabled(true);
@@ -660,6 +661,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         lastFrameAt = 0;
         lastWidAssertAt = 0;
         lastRequestedPanelHz = 0;
+        sourceFps = 0;
         panelRate = 0f;
         lastJavaManipulating = false;
     }
@@ -775,21 +777,45 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         return v < lo ? lo : (v > hi ? hi : v);
     }
 
-    /**
-     * libp5m paces its loop to whatever we ask for. If the panel will not deliver that rate it
-     * falls back and explicitly accepts judder, so ask for the ceiling, then re-assert with the
-     * rate the runtime actually returned to keep request and reality identical.
-     */
+    private void updateVideoCadence(long now) {
+        long handle = currentMpvHandle;
+        if (handle == 0 || handle != VrState.mpvHandle || now < nextCadenceProbe) return;
+        nextCadenceProbe = now + 3000L;
+        String value = MpvBridge.getProp(handle, "container-fps");
+        if (value == null) return;
+        try {
+            int fps = Math.round(Float.parseFloat(value));
+            if (fps > 0 && fps != sourceFps) {
+                sourceFps = fps;
+                alignPanelRate();
+            }
+        } catch (NumberFormatException ignored) {}
+    }
+
     private int desiredPanelRefreshHz() {
         // AI 3D + ZipDepth runs at 72 Hz in both theater and passthrough so Adreno GPU
         // and the Quest compositor keep ample headroom during screen move/zoom without ASW drops.
         if (VrState.aiDepthEnabled && stereoMode == 3 && projectionMode == 0) {
             return 72;
         }
-        if (stereoMode != 0 && projectionMode == 0) {
-            return 90;
+        switch (sourceFps) {
+            case 24:
+            case 36:
+            case 72:
+                return 72;
+            case 30:
+            case 45:
+            case 90:
+                return 90;
+            case 25:
+            case 50:
+                return 100;
+            case 60:
+            case 120:
+                return 120;
+            default:
+                return stereoMode != 0 && projectionMode == 0 ? 90 : 120;
         }
-        return 120;
     }
 
     private void alignPanelRate() {
@@ -908,6 +934,17 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 vrWid = MpvBridge.newGlobalRef(vrSurface);
             }
             if (vrWid != 0) {
+                if (currentMpvHandle != handle) {
+                    previousVideoSync = null;
+                    sourceFps = 0;
+                    nextCadenceProbe = 0;
+                    // The XR compositor controls presentation independently of Android's window.
+                    String sync = MpvBridge.getProp(handle, "video-sync");
+                    if (sync != null && sync.startsWith("display-")
+                            && MpvBridge.setProp(handle, "video-sync", "audio") >= 0) {
+                        previousVideoSync = sync;
+                    }
+                }
                 currentMpvHandle = handle;
                 Log.i(TAG, "Redirecting mpv to OpenXR vrSurface (SurfaceTexture), wid=0x" + Long.toHexString(vrWid) + ", handle=0x" + Long.toHexString(handle));
 
@@ -949,6 +986,13 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         }
     }
 
+    private void restoreVideoSync(long handle) {
+        if (previousVideoSync != null && handle != 0 && handle == currentMpvHandle) {
+            MpvBridge.setProp(handle, "video-sync", previousVideoSync);
+        }
+        previousVideoSync = null;
+    }
+
     private void detachMpvFromVrSurface() {
         // Stop OpenXR rendering before restoring mpv's Flutter surface or
         // releasing VR surfaces so the frame loop cannot flash stale/warped frames.
@@ -958,6 +1002,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         // Nothing to hand back if onPause already tore the VR surface down.
         if (vrWid == 0 && vrSurface == null) return;
         long handle = VrState.mpvHandle;
+        restoreVideoSync(handle);
         clearPendingQualityResume(handle);
         if (handle != 0) {
             if (VrState.engineDetached) {
@@ -1822,21 +1867,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     }
 
     private void pollHudState(long now, boolean force) {
-        if (!force && !isHudVisible) {
-            if (!userExplicitlyPaused && now < resumeGuardUntil) {
-                long handle = VrState.mpvHandle;
-                if (handle != 0) {
-                    try {
-                        if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "pause"))) {
-                            MpvBridge.setProp(handle, "pause", "no");
-                            isPaused = false;
-                        }
-                    } catch (Throwable ignored) {}
-                }
-            }
-            return;
-        }
-        if (!force && (now - lastHudPollMs < 950L)) return;
+        // playResumeGuard already handles the activity transition at a bounded rate.
+        if (!force && (!isHudVisible || now - lastHudPollMs < 950L)) return;
         lastHudPollMs = now;
         final boolean liveSession = applyLiveTitle(now);
         reloadQualitiesTsv(false);
@@ -2869,6 +2901,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private void releaseMpvToFlutterSoft() {
         try {
             long handle = VrState.mpvHandle;
+            restoreVideoSync(handle);
             clearPendingQualityResume(handle);
             if (handle != 0) {
                 if (VrState.engineDetached) {
@@ -2974,6 +3007,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         boolean idle = !interacting(now);
         if (idle) {
             maybeAdaptToVideoSize(now);
+            updateVideoCadence(now);
         }
         pollHudState(now, false);
         checkPendingQualityResume(now);
@@ -3061,11 +3095,15 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         // Frames are flowing, nothing to do.
         if (lastFrameAt != 0 && now - lastFrameAt < 900) return;
         // Rate-limit: each re-assert re-creates mpv's VO, so don't thrash.
-        if (now - lastWidAssertAt < 1600) return;
+        if (now - lastWidAssertAt < 1600 || userExplicitlyPaused || curtainUntilMs != 0L) return;
+        lastWidAssertAt = now;
 
         try {
             if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "pause"))) return;
             if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "eof-reached"))) return;
+            if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "paused-for-cache"))) return;
+            if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "seeking"))) return;
+            if (String.valueOf(vrWid).equals(MpvBridge.getProp(handle, "wid"))) return;
             // Only act once the video has real parameters; otherwise we would fight the
             // player while it is still opening the file.
             String w = MpvBridge.getProp(handle, "width");
@@ -3075,7 +3113,6 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             }
             if (vw <= 0) return;
 
-            lastWidAssertAt = now;
             widAssertCount++;
             int r = MpvBridge.setProp(handle, "wid", String.valueOf(vrWid));
             MpvBridge.setProp(handle, "android-surface-size", renderWidth + "x" + renderHeight);
