@@ -79,6 +79,13 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
                 activity.startActivity(intent)
                 result.success(true)
             }
+            "routeVrOutput" -> {
+                val handle = call.argument<String>("handle")?.toLongOrNull()
+                val vr = VrState.vrActivity as? VrPlayerActivity
+                result.success(handle != null && vr != null &&
+                    vr.routeVrOutput(handle, call.argument<Boolean>("loading") == true))
+            }
+            "isVrPlaybackActive" -> result.success(VrState.vrActive || VrState.vrStarting)
             "getVrSession" -> {
                 if (isQuestDevice()) {
                     val state = VrSession.read(activity).toMutableMap()

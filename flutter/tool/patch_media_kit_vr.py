@@ -53,3 +53,34 @@ edit("MediaKitVideoPlugin.java", [
         }
         channel.setMethodCallHandler(null);"""),
 ])
+
+# Keep Flutter's own surface sized for the return to 2D, but never rebind
+# it behind the immersive player's back. The unload hook still detaches VO.
+source = root / "lib/src/video_controller/android_video_controller"
+edit("real.dart", [
+    ("  /// --vo", """  // PiliPlus OpenXR lifecycle hook
+  static const _vrBridge = MethodChannel('com.example.piliplus/vr_bridge');
+
+  Future<bool> _vrOwnsOutput({bool loading = false}) async {
+    try {
+      return await _vrBridge.invokeMethod<bool>('routeVrOutput', {
+        'handle': player.ctx.address.toString(),
+        'loading': loading,
+      }) ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// --vo"""),
+    ("if (!androidAttachSurfaceAfterVideoParameters) {",
+     "if (!androidAttachSurfaceAfterVideoParameters && !await _vrOwnsOutput(loading: true)) {"),
+    ("""            player.setOption('android-surface-size', '${width}x$height');
+            player.setOption('wid', _wid.toString());
+            player.setOption('vo', 'gpu');""",
+     """            if (!await _vrOwnsOutput()) {
+              player.setOption('android-surface-size', '${width}x$height');
+              player.setOption('wid', _wid.toString());
+              player.setOption('vo', 'gpu');
+            }"""),
+])

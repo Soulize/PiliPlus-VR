@@ -27,6 +27,15 @@ class VrService {
   static const MethodChannel _channel = MethodChannel('com.example.piliplus/vr_bridge');
   static bool? _isQuest;
 
+  static Future<bool> isVrPlaybackActive() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('isVrPlaybackActive') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// Check if the device is a Meta Quest VR headset
   static Future<bool> isQuestDevice() async {
     if (!Platform.isAndroid) return false;
@@ -224,8 +233,8 @@ class VrService {
                     onTap: () async {
                       Navigator.of(ctx).pop();
 
-                      // Pause 2D player
-                      plPlayerController.pause();
+                      // Quest transfers the same mpv instance to the XR activity.
+                      if (!await isQuestDevice()) plPlayerController.pause();
 
                       // Open native VR Activity
                       final res = await openVrPlayer(
@@ -245,7 +254,7 @@ class VrService {
                         vrMode: mode.key,
                       );
 
-                      if (res != null) {
+                      if (res != null && !await isQuestDevice()) {
                         final lastBvid = res['lastBvid'] as String?;
                         final lastPos = (res['lastPosition'] as num?)?.toInt() ?? 0;
 

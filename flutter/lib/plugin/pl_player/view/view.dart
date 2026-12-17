@@ -333,14 +333,22 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     );
   }
 
+  int _lifecycleRevision = 0;
+
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
+  void didChangeAppLifecycleState(AppLifecycleState state) async {
+    final revision = ++_lifecycleRevision;
     // Keep playing in the PiP window.
     if (Platform.isIOS && IOSPipHelper.isActive) return;
     if (!plPlayerController.continuePlayInBackground.value) {
       late final player = plPlayerController.videoPlayerController;
       if (const <AppLifecycleState>[.paused, .detached].contains(state)) {
         if (player != null && player.state.playing) {
+          if (Platform.isAndroid && state == AppLifecycleState.paused) {
+            if (await VrService.isVrPlaybackActive()) return;
+            if (!mounted || revision != _lifecycleRevision ||
+                player != plPlayerController.videoPlayerController) return;
+          }
           _pauseDueToPauseUponEnteringBackgroundMode = true;
           player.pause();
         }

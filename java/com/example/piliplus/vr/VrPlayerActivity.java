@@ -252,14 +252,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private long lastDistOsdAt = 0;
     private long lastColorCheckAt = 0;
 
-    // Frame watchdog: media_kit's Dart videoParams listener re-applies mpv's wid to the
-    // Flutter SurfaceTexture whenever video parameters change (resolution/rotate), which
-    // silently steals the video output away from our VR SurfaceTexture and freezes the
-    // picture. We detect "no new frame on the VR texture" and take the wid back.
     private final AtomicInteger frameCount = new AtomicInteger(0);
     private volatile long lastFrameAt = 0;
-    private volatile long lastWidAssertAt = 0;
-    private volatile int widAssertCount = 0;
     private long lastStatsAt = 0;
     private int lastStatsFrames = 0;
 
@@ -575,6 +569,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
 
             // Direct mpv video output to the fresh vrSurface
             attachMpvToVrSurface();
+            if (exited) return;
 
             // Show initial resolution badge in the top-left corner
             handler.postDelayed(new Runnable() {
@@ -667,7 +662,6 @@ public final class VrPlayerActivity extends Activity implements Runnable {
 
         currentMpvHandle = 0;
         lastFrameAt = 0;
-        lastWidAssertAt = 0;
         lastRequestedPanelHz = 0;
         sourceFps = 0;
         panelRate = 0f;
@@ -923,6 +917,25 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         }
     }
 
+    // Called on the Android UI thread by media_kit after unload or a size notification.
+    public boolean routeVrOutput(long handle, boolean loading) {
+        if (handle == 0 || handle != currentMpvHandle || handle != VrState.mpvHandle
+                || vrWid == 0 || vrSurface == null || !vrSurface.isValid() || exited) return false;
+        // Unload resets vo and wid. A video-params notification alone must never reset VO.
+        return !loading || bindOutput(handle, vrWid, renderWidth + "x" + renderHeight);
+    }
+
+    private boolean bindOutput(long handle, long wid, String size) {
+        // Release the old Android BufferQueue before activating the replacement.
+        int detach = MpvBridge.setProp(handle, "vo", "null");
+        int resize = MpvBridge.setProp(handle, "android-surface-size", size);
+        int target = MpvBridge.setProp(handle, "wid", Long.toString(wid));
+        int enable = MpvBridge.setProp(handle, "vo", "gpu");
+        Log.i(TAG, "mpv output switch detach=" + detach + " size=" + resize
+                + " wid=" + target + " gpu=" + enable);
+        return target >= 0 && enable >= 0;
+    }
+
     private void attachMpvToVrSurface() {
         if (vrSurface == null || !vrSurface.isValid()) {
             Log.e(TAG, "vrSurface is null or invalid, cannot attach mpv");
@@ -953,17 +966,12 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 currentMpvHandle = handle;
                 Log.i(TAG, "Redirecting mpv to " + (directVideo ? "OpenXR Android Surface" : "SurfaceTexture") + ", wid=0x" + Long.toHexString(vrWid) + ", handle=0x" + Long.toHexString(handle));
 
-                // 1. Point mpv VO to vrSurface
-                int r1 = MpvBridge.setProp(handle, "wid", String.valueOf(vrWid));
-                int r2 = MpvBridge.setProp(handle, "android-surface-size", renderWidth + "x" + renderHeight);
-                Log.i(TAG, "mpv set wid result=" + r1 + ", android-surface-size result=" + r2);
-
-                // 2. Do NOT seek here: a seek forces a video reconfiguration, which makes
-                //    media_kit's Dart videoParams listener re-apply the Flutter wid and
-                //    steal the output right after we set it. mpv redraws the current frame
-                //    on VO re-creation anyway.
+                if (!bindOutput(handle, vrWid, renderWidth + "x" + renderHeight)) {
+                    Log.e(TAG, "Could not activate immersive output");
+                    exitVr();
+                    return;
+                }
                 lastFrameAt = SystemClock.uptimeMillis();
-                lastWidAssertAt = lastFrameAt;
                 userExplicitlyPaused = false;
                 isPaused = false;
                 // Let mpv paint the first frame onto the new VO. The freeze
@@ -1016,8 +1024,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 long flutterWid = VrState.flutterWid();
                 if (flutterWid != 0) {
                     Log.i(TAG, "Restoring mpv wid to Flutter surface: 0x" + Long.toHexString(flutterWid));
-                    MpvBridge.setProp(handle, "wid", String.valueOf(flutterWid));
-                    MpvBridge.setProp(handle, "android-surface-size", "");
+                    bindOutput(handle, flutterWid, "");
                 } else {
                     Log.i(TAG, "flutterWid is 0, invoking VideoOutput.a() to recreate Flutter surface");
                     try {
@@ -1026,8 +1033,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                             vo.getClass().getMethod("createSurface").invoke(vo);
                             long newWid = VrState.flutterWid();
                             if (newWid != 0) {
-                                MpvBridge.setProp(handle, "wid", String.valueOf(newWid));
-                                MpvBridge.setProp(handle, "android-surface-size", "");
+                                bindOutput(handle, newWid, "");
                             }
                         }
                     } catch (Throwable t) {
@@ -2916,8 +2922,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                     long fw = VrState.flutterWid();
                     if (fw != 0) {
                         Log.i(TAG, "VR paused, mpv wid back to Flutter surface 0x" + Long.toHexString(fw));
-                        MpvBridge.setProp(handle, "wid", String.valueOf(fw));
-                        MpvBridge.setProp(handle, "android-surface-size", "");
+                        bindOutput(handle, fw, "");
                     }
                     VrState.stopOrphanedOrPauseOnVrExit(handle, isPaused);
                 }
@@ -3025,7 +3030,6 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         pollHudState(now, false);
         checkPendingQualityResume(now);
         brightnessWatchdog(now);
-        mpvOutputWatchdog(now);
         playResumeGuard(now);
         logFrameStats(now);
 
@@ -3097,53 +3101,6 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         }
     }
 
-    /**
-     * media_kit Dart side re-applies mpv's "wid" to the Flutter SurfaceTexture on every
-     * videoParams change (and during initial load). After that, mpv keeps rendering into
-     * the invisible 2D texture: audio continues, but the VR layer shows a stale frame.
-     * Detect a stalled frame flow on our texture and re-point mpv to vrSurface.
-     */
-    private void mpvOutputWatchdog(long now) {
-        if (vrWid == 0 || vrSurface == null || !vrSurface.isValid() || xr == null) return;
-
-        final long handle = VrState.mpvHandle;
-        if (handle == 0) return;
-
-        // Frames are flowing, nothing to do.
-        if (lastFrameAt != 0 && now - lastFrameAt < 900) return;
-        // Rate-limit: each re-assert re-creates mpv's VO, so don't thrash.
-        if (now - lastWidAssertAt < 1600 || userExplicitlyPaused || curtainUntilMs != 0L) return;
-        lastWidAssertAt = now;
-
-        try {
-            String output = MpvBridge.getProp(handle, "wid");
-            if (String.valueOf(vrWid).equals(output)) return;
-            // No frame callbacks on a direct swapchain. Require evidence of a changed output.
-            if (directVideo && (output == null || !output.matches("-?[0-9]+"))) return;
-            if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "pause"))) return;
-            if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "eof-reached"))) return;
-            if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "paused-for-cache"))) return;
-            if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "seeking"))) return;
-
-            // Only act once the video has real parameters; otherwise we would fight the
-            // player while it is still opening the file.
-            String w = MpvBridge.getProp(handle, "width");
-            int vw = 0;
-            if (w != null) {
-                try { vw = Integer.parseInt(w.trim()); } catch (Throwable ignored) {}
-            }
-            if (vw <= 0) return;
-
-            widAssertCount++;
-            int r = MpvBridge.setProp(handle, "wid", String.valueOf(vrWid));
-            MpvBridge.setProp(handle, "android-surface-size", renderWidth + "x" + renderHeight);
-            Log.w(TAG, "Watchdog: output changed to " + output + ", re-asserted mpv wid=0x"
-                    + Long.toHexString(vrWid) + " result=" + r + " (attempt " + widAssertCount + ")");
-        } catch (Throwable t) {
-            Log.w(TAG, "mpvOutputWatchdog failed", t);
-        }
-    }
-
     private void logFrameStats(long now) {
         if (now - lastStatsAt < 3000) return;
         int total = frameCount.get();
@@ -3151,12 +3108,16 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         long handle = VrState.mpvHandle;
         String videoStats = directVideo ? "direct" : "texture frames/3s=" + (total - lastStatsFrames);
         if (handle != 0 && handle == currentMpvHandle) {
-            videoStats += " hwdec=" + MpvBridge.getProp(handle, "hwdec-current")
+            videoStats += " pos=" + MpvBridge.getProp(handle, "time-pos")
+                    + " buffering=" + MpvBridge.getProp(handle, "paused-for-cache")
+                    + " cacheSeconds=" + MpvBridge.getProp(handle, "demuxer-cache-duration")
+                    + " avsync=" + MpvBridge.getProp(handle, "avsync")
+                    + " hwdec=" + MpvBridge.getProp(handle, "hwdec-current")
                     + " filterFps=" + MpvBridge.getProp(handle, "estimated-vf-fps")
                     + " dropped=" + MpvBridge.getProp(handle, "frame-drop-count")
                     + " decoderDropped=" + MpvBridge.getProp(handle, "decoder-frame-drop-count");
         }
-        Log.i(TAG, "VR stats: " + videoStats + " asserts=" + widAssertCount
+        Log.i(TAG, "VR stats: " + videoStats
                 + " | ssp n=" + dbgSspN
                 + " avg=" + fmt(dbgSspN == 0 ? 0 : dbgSspNs / dbgSspN / scale)
                 + " max=" + fmt(dbgSspMaxNs / scale)
