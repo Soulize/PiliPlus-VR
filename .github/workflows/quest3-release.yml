@@ -34,7 +34,7 @@ jobs:
         with:
           channel: stable
           flutter-version-file: flutter/pubspec.yaml
-          cache: false
+          cache: true
 
       - uses: android-actions/setup-android@v3
         with:
@@ -64,6 +64,22 @@ jobs:
           printf 'RELEASE_TAG=%s\n' "$tag" >> "$GITHUB_ENV"
           printf 'VERSION_NAME=%s\nBUILD_CODE=%s\n' "$version" "$code" >> "$GITHUB_ENV"
           V="$version" C="$code" python3 -c 'import json,os,time; json.dump({"pili.name":os.environ["V"],"pili.code":int(os.environ["C"]),"pili.hash":os.environ["GITHUB_SHA"],"pili.time":int(time.time())},open("pili_release.json","w"))'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure Maven Central mirror
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-central-mirror.gradle" <<'GRADLE'
+          def centralMirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories.maven { url = uri(centralMirror) }
+          }
+          gradle.beforeProject { project ->
+              project.buildscript.repositories.maven { url = uri(centralMirror) }
+              project.repositories.maven { url = uri(centralMirror) }
+          }
+          GRADLE
 
       - name: Build Flutter, Java and OpenXR
         working-directory: flutter
