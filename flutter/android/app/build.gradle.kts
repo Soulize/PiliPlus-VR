@@ -27,7 +27,7 @@ android {
 
     sourceSets.getByName("main") {
         java.srcDir(rootProject.file("../../java"))
-        assets.srcDir(layout.buildDirectory.dir("generated/vrAssets"))
+        assets.srcDir(layout.buildDirectory.dir("generated/vrAssets").get().asFile)
     }
 
     externalNativeBuild {
