@@ -22,7 +22,7 @@ if (!isBuiltInKotlinEnabled) {
 
 android {
     namespace = "com.example.piliplus"
-    compileSdk = 37
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     sourceSets.getByName("main") {
@@ -53,7 +53,7 @@ android {
                 arguments += "-DANDROID_STL=c++_shared"
             }
         }
-        targetSdk = 37
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
