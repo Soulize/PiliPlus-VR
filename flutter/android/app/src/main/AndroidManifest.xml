@@ -77,7 +77,6 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="com.oculus.intent.category.2D" />
-                <category android:name="com.oculus.intent.category.VR" />
             </intent-filter>
             <meta-data
                 android:name="com.oculus.vrshell.free_resizing"
@@ -258,9 +257,17 @@
             android:value="2" />
             <!-- Dedicated Immersive VR Player Activity (360° / 180° / 3D SBS / Cinema) -->
         <activity
+            android:name=".vr.LegacyVrPlayerActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:resizeableActivity="false"
+            android:screenOrientation="landscape"
+            android:taskAffinity="com.example.piliplus.LegacyVrAffinity"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+        <activity
             android:name=".vr.VrPlayerActivity"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density|uiMode"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTask"
             android:resizeableActivity="false"
             android:screenOrientation="landscape"
@@ -321,5 +328,7 @@
     <uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" />
 
     <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
     <uses-permission android:name="com.oculus.permission.PLAY_AUDIO_BACKGROUND" />
 </manifest>

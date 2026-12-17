@@ -9,7 +9,7 @@ public final class MpvBridge {
 
     static {
         try {
-            System.loadLibrary("pilivr");
+            System.loadLibrary("p5m-vr");
             loaded = true;
         } catch (Throwable t) {
             Log.e("PiliVR", "load libpilivr failed", t);

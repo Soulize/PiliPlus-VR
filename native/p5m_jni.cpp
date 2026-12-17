@@ -833,3 +833,13 @@ JNIEXPORT void JNICALL AI_FCN(setScreenManipulating)(JNIEnv *, jclass, jboolean 
 }
 
 } // extern "C"
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_picacg_picacomic_TouchInput_nativePoll(JNIEnv *env, jclass, jlong ptr, jfloatArray out)
+{
+    if (!ptr || !out || env->GetArrayLength(out) < 16) return JNI_FALSE;
+    float state[16]{};
+    bool available = Handle(ptr)->PollControllers(state);
+    env->SetFloatArrayRegion(out, 0, 16, state);
+    return available ? JNI_TRUE : JNI_FALSE;
+}

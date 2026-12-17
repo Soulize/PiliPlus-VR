@@ -973,7 +973,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                     try {
                         Object vo = VrState.videoOutput;
                         if (vo != null) {
-                            vo.getClass().getMethod("a").invoke(vo);
+                            vo.getClass().getMethod("createSurface").invoke(vo);
                             long newWid = VrState.flutterWid();
                             if (newWid != 0) {
                                 MpvBridge.setProp(handle, "wid", String.valueOf(newWid));

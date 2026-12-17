@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.view.WindowManager.LayoutParams
 import com.ryanheise.audioservice.AudioServiceActivity
 import com.example.piliplus.vr.VrBridgePlugin
+import com.example.piliplus.vr.VrState
+import com.example.piliplus.vr.VrModeButton
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
@@ -35,10 +37,19 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (VrBridgePlugin.isQuestDevice()) {
+            VrState.main2DActivity = this
+            window.decorView.post { VrModeButton.install(this) }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode =
                 LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
+    }
+
+    override fun onDestroy() {
+        if (VrState.main2DActivity === this) VrState.main2DActivity = null
+        super.onDestroy()
     }
 
     override fun onUserLeaveHint() {

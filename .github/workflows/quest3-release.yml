@@ -1,91 +1,106 @@
 name: Build and release Quest 3 APK
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'java/**'
+      - 'native/**'
+      - 'flutter/**'
+      - '.github/workflows/quest3-release.yml'
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'New release tag (for example, v2.2.0-vr.1)'
-        required: true
-        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: quest3-release-${{ inputs.tag }}
+  group: quest3-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: zulu
           java-version: '17'
 
-      - name: Install Android build tools
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $sdk = $env:ANDROID_HOME
-          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
-          if (-not $sdk) { throw 'Android SDK is unavailable' }
-          $manager = Join-Path $sdk 'cmdline-tools/latest/bin/sdkmanager.bat'
-          & $manager 'platforms;android-34' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
-          if ($LASTEXITCODE -ne 0) { throw 'Android SDK installation failed' }
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: flutter/pubspec.yaml
+          cache: false
 
-      - name: Prepare private rebuild dependencies
-        shell: pwsh
-        env:
-          VR_BUILD_BUNDLE_URL: ${{ secrets.VR_BUILD_BUNDLE_URL }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $env:VR_BUILD_BUNDLE_URL) {
-            throw 'Configure VR_BUILD_BUNDLE_URL with an HTTPS download URL for a ZIP containing apktool/, deps/, tools/, and cert/ at its root.'
-          }
-          $uri = [uri]$env:VR_BUILD_BUNDLE_URL
-          if ($uri.Scheme -ne 'https') { throw 'Build bundle URL must use HTTPS' }
-          $archive = Join-Path $env:RUNNER_TEMP 'vr-build-bundle.zip'
-          $bundle = Join-Path $env:RUNNER_TEMP 'vr-build-bundle'
-          Invoke-WebRequest -Uri $uri -OutFile $archive
-          Expand-Archive -LiteralPath $archive -DestinationPath $bundle
-          foreach ($dir in @('apktool', 'deps', 'tools', 'cert')) {
-            $source = Join-Path $bundle $dir
-            if (-not (Test-Path $source -PathType Container)) { throw "Missing bundle directory: $dir" }
-            Copy-Item -LiteralPath $source -Destination $env:GITHUB_WORKSPACE -Recurse
-          }
-          foreach ($file in @(
-            'apktool/apktool.yml',
-            'apktool/AndroidManifest.xml',
-            'deps/app_classes.jar',
-            'deps/openxr_aar/prefab/modules/openxr_loader/libs/android.arm64-v8a/libopenxr_loader.so',
-            'deps/tflite/lite/classes.jar',
-            'deps/tflite/gpu/classes.jar',
-            'deps/tflite/tensorflow-lite-api-2.16.1/classes.jar',
-            'deps/tflite/tensorflow-lite-gpu-api-2.16.1/classes.jar',
-            'tools/apktool.jar',
-            'tools/framework/1.apk',
-            'tools/framework/127.apk',
-            'cert/debug.keystore'
-          )) {
-            if (-not (Test-Path $file -PathType Leaf)) { throw "Missing build input: $file" }
-          }
+      - name: Install Android dependencies
+        run: sdkmanager "platforms;android-37" "build-tools;36.0.0" "cmake;3.22.1"
 
-      - name: Rebuild and verify signed APK
+      - name: Apply Flutter framework and package patches
+        working-directory: flutter
         shell: pwsh
         run: |
-          ./rebuild_from_source.ps1 -OutApk "$env:GITHUB_WORKSPACE/PiliPlus_VR_arm64-v8a.apk"
-          if (-not (Test-Path 'PiliPlus_VR_arm64-v8a.apk' -PathType Leaf)) {
-            throw 'Rebuild did not produce an APK'
-          }
+          $env:GITHUB_WORKSPACE = (Get-Location).Path
+          ./lib/scripts/patch.ps1 android
+
+      - name: Install media_kit OpenXR lifecycle hooks
+        working-directory: flutter
+        run: python3 tool/patch_media_kit_vr.py
+
+      - name: Set release metadata
+        working-directory: flutter
+        run: |
+          version=$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' pubspec.yaml)
+          base=$(sed -n 's/^version: [0-9.]*+\([0-9]*\).*/\1/p' pubspec.yaml)
+          code=$((base + GITHUB_RUN_NUMBER))
+          tag="v${version}-vr.${code}"
+          printf 'RELEASE_TAG=%s\n' "$tag" >> "$GITHUB_ENV"
+          printf 'VERSION_NAME=%s\nBUILD_CODE=%s\n' "$version" "$code" >> "$GITHUB_ENV"
+          V="$version" C="$code" python3 -c 'import json,os,time; json.dump({"pili.name":os.environ["V"],"pili.code":int(os.environ["C"]),"pili.hash":os.environ["GITHUB_SHA"],"pili.time":int(time.time())},open("pili_release.json","w"))'
+
+      - name: Build Flutter, Java and OpenXR
+        working-directory: flutter
+        run: flutter build apk --release --target-platform android-arm64 --no-pub --build-name "$VERSION_NAME" --build-number "$BUILD_CODE" --dart-define-from-file=pili_release.json
+
+      - name: Apply fixed AOSP testkey and verify package
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          key_base=https://raw.githubusercontent.com/aosp-mirror/platform_build/android-15.0.0_r1/target/product/security
+          curl --fail --location --retry 3 "$key_base/testkey.pk8" -o "$RUNNER_TEMP/testkey.pk8"
+          curl --fail --location --retry 3 "$key_base/testkey.x509.pem" -o "$RUNNER_TEMP/testkey.x509.pem"
+          apk=flutter/build/app/outputs/flutter-apk/app-release.apk
+          output=PiliPlus_VR_${RELEASE_TAG}_arm64-v8a.apk
+          "$tools/zipalign" -f -P 16 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --key "$RUNNER_TEMP/testkey.pk8" --cert "$RUNNER_TEMP/testkey.x509.pem" --out "$output" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "$output"
+          "$tools/zipalign" -c -P 16 4 "$output"
+          python3 - "$output" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              files = set(apk.namelist())
+              required = {
+                  "lib/arm64-v8a/libapp.so",
+                  "lib/arm64-v8a/libflutter.so",
+                  "lib/arm64-v8a/libp5m-vr.so",
+                  "lib/arm64-v8a/libopenxr_loader.so",
+                  "lib/arm64-v8a/libmpv.so",
+                  "assets/zipdepth_512x288_fp16.tflite",
+                  "assets/zipdepth_256_int8dr.tflite",
+              }
+              missing = required - files
+              if missing:
+                  raise SystemExit("Missing APK components: " + ", ".join(sorted(missing)))
+          PY
+          echo "APK_NAME=$output" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PiliPlus-VR-arm64-v8a
-          path: PiliPlus_VR_arm64-v8a.apk
+          name: quest3-apk
+          path: ${{ env.APK_NAME }}
           if-no-files-found: error
 
   release:
@@ -95,18 +110,18 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/download-artifact@v4
         with:
-          name: PiliPlus-VR-arm64-v8a
-
+          name: quest3-apk
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          git check-ref-format "refs/tags/$RELEASE_TAG"
-          gh release create "$RELEASE_TAG" PiliPlus_VR_arm64-v8a.apk \
-            --target "$GITHUB_SHA" \
-            --title "PiliPlus VR $RELEASE_TAG" \
-            --notes "Meta Quest 3 (arm64-v8a) APK rebuilt from commit $GITHUB_SHA."
+          set -euo pipefail
+          apk=$(find . -maxdepth 1 -name 'PiliPlus_VR_*_arm64-v8a.apk' -print -quit)
+          tag=$(basename "$apk" | sed -E 's/^PiliPlus_VR_(.*)_arm64-v8a\.apk$/\1/')
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$apk" --clobber
+          else
+            gh release create "$tag" "$apk" --target "$GITHUB_SHA" --title "PiliPlus VR $tag" --notes "Meta Quest 3 ARM64 APK built from $GITHUB_SHA. Includes OpenXR and ZipDepth. Signed with the fixed public AOSP testkey."
+          fi

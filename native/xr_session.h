@@ -28,6 +28,7 @@
 #include <GLES3/gl3.h>
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include "controller_input.h"
 
 #ifndef XR_META_hand_tracking_frequency_hint
 #define XR_META_HAND_TRACKING_FREQUENCY_HINT_EXTENSION_NAME "XR_META_hand_tracking_frequency_hint"
@@ -209,6 +210,7 @@ class XrVideoSession
 {
 public:
 	XrVideoSession() = default;
+	bool PollControllers(float *state) { return controller_input_.Poll(state); }
 	~XrVideoSession();
 
 	// Cria instancia, sistema, contexto EGL e sessao. Nao inicia o frame loop.
@@ -501,6 +503,7 @@ private:
 	JavaVM *vm_ = nullptr;
 	jobject activity_ = nullptr; // referencia global
 
+	ControllerInput controller_input_;
 	XrInstance instance_ = XR_NULL_HANDLE;
 	XrSystemId system_id_ = XR_NULL_SYSTEM_ID;
 	::XrSession session_ = XR_NULL_HANDLE;

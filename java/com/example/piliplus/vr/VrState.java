@@ -440,6 +440,7 @@ public final class VrState {
 
     /** Hook: called from media_kit VideoOutputManager.Dispose (e40.smali). */
     public static void onVideoDispose(long handle) {
+        if (main2DActivity == null && !vrActive && !vrStarting) return;
         Log.i(TAG, "VideoOutput disposed, mpv handle=0x" + Long.toHexString(handle));
         forceStopMpv(handle);
         synchronized (activeHandles) {
@@ -454,6 +455,7 @@ public final class VrState {
 
     /** Hook: called from media_kit MediaKitVideoPlugin.onDetachedFromEngine (e40.smali). */
     public static void onEngineDetached() {
+        if (main2DActivity == null && !vrActive && !vrStarting) return;
         Log.i(TAG, "FlutterEngine detached (vrActive=" + vrActive + ", vrStarting=" + vrStarting + ")");
         engineDetached = true;
         videoOutput = null;
@@ -533,6 +535,7 @@ public final class VrState {
 
     /** Hook: called from media_kit VideoOutput constructor. */
     public static void onVideoOutput(Object output, long handle) {
+        if (main2DActivity == null) return;
         List<Long> stale = new ArrayList<Long>();
         synchronized (activeHandles) {
             for (Long old : activeHandles) {
@@ -587,7 +590,7 @@ public final class VrState {
         Object vo = videoOutput;
         if (vo == null) return 0;
         try {
-            Field f = vo.getClass().getDeclaredField("b");
+            Field f = vo.getClass().getField("wid");
             f.setAccessible(true);
             return f.getLong(vo);
         } catch (Throwable t) {
@@ -629,6 +632,7 @@ public final class VrState {
 
     public static boolean enterVR(Activity activity) {
         if (activity == null || vrActive || vrStarting) return false;
+        if (main2DActivity == null) return false;
         if (mpvHandle == 0) {
             Toast.makeText(activity, "请先打开一个视频再进入 VR", Toast.LENGTH_SHORT).show();
             return false;

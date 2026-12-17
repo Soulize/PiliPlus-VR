@@ -1,5 +1,8 @@
 import com.android.build.gradle.internal.api.ApkVariantOutputImpl
 import org.jetbrains.kotlin.konan.properties.Properties
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 plugins {
     id("com.android.application")
@@ -22,6 +25,21 @@ android {
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
+    sourceSets.getByName("main") {
+        java.srcDir(rootProject.file("../../java"))
+        assets.srcDir(layout.buildDirectory.dir("generated/vrAssets"))
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = rootProject.file("../../native/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+    androidResources {
+        noCompress += "tflite"
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -29,7 +47,12 @@ android {
 
     defaultConfig {
         applicationId = "com.example.piliplus"
-        minSdk = flutter.minSdkVersion
+        minSdk = maxOf(29, flutter.minSdkVersion)
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_STL=c++_shared"
+            }
+        }
         targetSdk = 37
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -73,6 +96,7 @@ android {
     }
 
     buildFeatures {
+        prefab = true
         if (project.hasProperty("dev")) {
             resValues = true
         }
@@ -118,3 +142,42 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    implementation("org.khronos.openxr:openxr_loader_for_android:1.1.65")
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
+    implementation("org.tensorflow:tensorflow-lite-gpu:2.16.1")
+    implementation("org.tensorflow:tensorflow-lite-gpu-api:2.16.1")
+}
+
+val vrAssetDirectory = layout.buildDirectory.dir("generated/vrAssets")
+val vrModelRevision = "c5f4d08ada037f067820322160ed6cac21f7974f"
+val vrModelBase = "https://raw.githubusercontent.com/Gilleece/moonlight-android-xr/$vrModelRevision/app/src/main/assets"
+val vrModels = mapOf(
+    "zipdepth_512x288_fp16.tflite" to 12330168L,
+    "zipdepth_256_int8dr.tflite" to 6302104L,
+    "licenses/zipdepth_LICENSE.txt" to 1067L
+)
+val prepareVrModels = tasks.register("prepareVrModels") {
+    inputs.property("revision", vrModelRevision)
+    outputs.dir(vrAssetDirectory)
+    doLast {
+        val directory = vrAssetDirectory.get().asFile
+        for ((name, size) in vrModels) {
+            val target = directory.resolve(name)
+            if (target.isFile && target.length() == size) continue
+            target.parentFile.mkdirs()
+            val temporary = target.resolveSibling(target.name + ".download")
+            val connection = URI("$vrModelBase/$name").toURL().openConnection()
+            connection.connectTimeout = 30000
+            connection.readTimeout = 120000
+            connection.getInputStream().use { input ->
+                temporary.outputStream().use { output -> input.copyTo(output) }
+            }
+            check(temporary.length() == size) { "Incomplete VR asset: $name" }
+            Files.move(temporary.toPath(), target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(prepareVrModels) }

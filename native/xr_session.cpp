@@ -566,6 +566,9 @@ bool XrVideoSession::Create(JavaVM *vm, jobject activity)
 			LOGW("xrEnumerateViewConfigurationViews failed: %s", XrResultStr(instance_, res));
 	}
 
+	if(!controller_input_.Initialize(instance_, session_))
+		LOGW("OpenXR controller actions unavailable");
+
 	ApplyColorSpace();
 
 	if(passthrough_supported_ && !InitPassthrough())
@@ -4549,6 +4552,8 @@ void XrVideoSession::RenderFrame()
 		}
 	}
 
+	controller_input_.Update(session_, app_space_, frame_state.predictedDisplayTime, *this);
+
 	if(hand_tracking_supported_ && frame_state.shouldRender)
 	{
 		UpdateHandTracking(frame_state.predictedDisplayTime);
@@ -5562,6 +5567,8 @@ void XrVideoSession::Destroy()
 			}
 		}
 	}
+
+	controller_input_.Destroy();
 
 	if(app_space_ != XR_NULL_HANDLE)
 		xrDestroySpace(app_space_);

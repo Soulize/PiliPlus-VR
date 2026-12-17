@@ -16,6 +16,9 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
         private const val CHANNEL_NAME = "com.example.piliplus/vr_bridge"
         private const val REQUEST_CODE_VR = 9182
 
+        fun isQuestDevice(): Boolean = Build.MANUFACTURER.contains("Oculus", ignoreCase = true) ||
+            Build.BRAND.contains("oculus", ignoreCase = true) || Build.MODEL.contains("Quest", ignoreCase = true)
+
         fun registerWith(flutterEngine: FlutterEngine, activity: Activity) {
             val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             val plugin = VrBridgePlugin(activity)
@@ -26,6 +29,10 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "openVrPlayer" -> {
+                if (isQuestDevice()) {
+                    result.success(VrState.enterVR(activity))
+                    return
+                }
                 val videoUrl = call.argument<String>("videoUrl")
                 if (videoUrl.isNullOrEmpty()) {
                     result.error("INVALID_URL", "Video URL is required", null)
@@ -47,7 +54,7 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
                 val likeCount = call.argument<String>("likeCount") ?: ""
                 val cookie = call.argument<String>("cookie") ?: ""
 
-                val intent = Intent(activity, VrPlayerActivity::class.java).apply {
+                val intent = Intent(activity, LegacyVrPlayerActivity::class.java).apply {
                     putExtra("video_url", videoUrl)
                     putExtra("audio_url", audioUrl)
                     putExtra("video_title", title)
@@ -73,13 +80,16 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
                 result.success(true)
             }
             "getVrSession" -> {
-                result.success(VrSession.read(activity))
+                if (isQuestDevice()) {
+                    val state = VrSession.read(activity).toMutableMap()
+                    state["active"] = VrState.vrActive || VrState.vrStarting
+                    val position = MpvBridge.getProp(VrState.mpvHandle, "time-pos")?.toDoubleOrNull()
+                    if (position != null) state["lastPosition"] = (position * 1000).toLong()
+                    result.success(state)
+                } else result.success(VrSession.read(activity))
             }
             "isQuestDevice" -> {
-                val isQuest = Build.MANUFACTURER.contains("Oculus", ignoreCase = true) ||
-                        Build.BRAND.contains("oculus", ignoreCase = true) ||
-                        Build.MODEL.contains("Quest", ignoreCase = true)
-                result.success(isQuest)
+                result.success(isQuestDevice())
             }
             else -> {
                 result.notImplemented()

@@ -5,9 +5,7 @@ import java.nio.ByteBuffer;
 /**
  * Zero-copy CPU-only bridge to the AI depth channel in libp5m-vr.so.
  *
- * The library is loaded by XrBridge's companion object before this class is
- * first used, so no System.loadLibrary() here: a second load with a wrong name
- * would throw UnsatisfiedLinkError and take the VR session down.
+ * Uses the same library as XrBridge, including when settings initialize before a session.
  *
  * Double-buffered DirectByteBuffers are registered once per model load; native
  * C++ writes flipped FP32 input directly from mapped PBOs and reads output
@@ -15,6 +13,7 @@ import java.nio.ByteBuffer;
  * GL_RGBA8 [R, G, B, D] without JNI array copies or per-frame heap allocations.
  */
 public final class AiDepthNative {
+    static { System.loadLibrary("p5m-vr"); }
 
     public static final int DTYPE_FLOAT32 = 0;
     public static final int DTYPE_UINT8 = 1;

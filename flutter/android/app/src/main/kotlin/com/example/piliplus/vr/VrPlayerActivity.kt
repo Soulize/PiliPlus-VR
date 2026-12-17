@@ -37,7 +37,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executors
 
-class VrPlayerActivity : Activity(), SensorEventListener {
+class LegacyVrPlayerActivity : Activity(), SensorEventListener {
 
     private lateinit var glSurfaceView: GLSurfaceView
     private lateinit var renderer: VrRenderer
@@ -148,7 +148,7 @@ class VrPlayerActivity : Activity(), SensorEventListener {
                     // Publish roughly every 2 s (tick is 500 ms) so a killed process still
                     // leaves a recent position for the Flutter side to pick up.
                     if (++progressTicks % 4 == 0) {
-                        VrSession.update(this@VrPlayerActivity, currentBvid, lastKnownPositionMs)
+                        VrSession.update(this@LegacyVrPlayerActivity, currentBvid, lastKnownPositionMs)
                     }
                 }
             }
@@ -1229,7 +1229,7 @@ class VrPlayerActivity : Activity(), SensorEventListener {
                         currentOwnerFace = ownerFace
                         // Tell the Flutter side which video is now current, so exiting VR can
                         // open the right page even after an in-VR switch.
-                        VrSession.begin(this@VrPlayerActivity, currentBvid, 0L)
+                        VrSession.begin(this@LegacyVrPlayerActivity, currentBvid, 0L)
 
                         videoTitleView.text = item.title
                         ownerNameView.text = ownerName
@@ -1252,14 +1252,14 @@ class VrPlayerActivity : Activity(), SensorEventListener {
                 } else {
                     runOnUiThread {
                         loadingIndicator.visibility = View.GONE
-                        Toast.makeText(this@VrPlayerActivity, "无法获取视频流", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@LegacyVrPlayerActivity, "无法获取视频流", Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
                 runOnUiThread {
                     loadingIndicator.visibility = View.GONE
-                    Toast.makeText(this@VrPlayerActivity, "加载视频失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@LegacyVrPlayerActivity, "加载视频失败: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1291,7 +1291,7 @@ class VrPlayerActivity : Activity(), SensorEventListener {
             videoMediaPlayer?.release()
             videoMediaPlayer = MediaPlayer().apply {
                 setSurface(surf)
-                setDataSource(this@VrPlayerActivity, Uri.parse(videoUrl), headers)
+                setDataSource(this@LegacyVrPlayerActivity, Uri.parse(videoUrl), headers)
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
@@ -1314,7 +1314,7 @@ class VrPlayerActivity : Activity(), SensorEventListener {
                 setOnErrorListener { _, what, extra ->
                     loadingIndicator.visibility = View.GONE
                     handler.removeCallbacks(updateProgressRunnable)
-                    Toast.makeText(this@VrPlayerActivity, "播放异常 ($what, $extra)", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@LegacyVrPlayerActivity, "播放异常 ($what, $extra)", Toast.LENGTH_LONG).show()
                     true
                 }
                 prepareAsync()
@@ -1434,7 +1434,7 @@ class VrPlayerActivity : Activity(), SensorEventListener {
             videoMediaPlayer?.release()
             videoMediaPlayer = MediaPlayer().apply {
                 setSurface(surf)
-                setDataSource(this@VrPlayerActivity, Uri.parse(videoUrl), headers)
+                setDataSource(this@LegacyVrPlayerActivity, Uri.parse(videoUrl), headers)
                 if (audioUrl == null) {
                     setAudioAttributes(
                         AudioAttributes.Builder()
@@ -1462,7 +1462,7 @@ class VrPlayerActivity : Activity(), SensorEventListener {
                 setOnErrorListener { _, what, extra ->
                     loadingIndicator.visibility = View.GONE
                     handler.removeCallbacks(updateProgressRunnable)
-                    Toast.makeText(this@VrPlayerActivity, "播放异常 ($what, $extra)", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@LegacyVrPlayerActivity, "播放异常 ($what, $extra)", Toast.LENGTH_LONG).show()
                     true
                 }
                 prepareAsync()
@@ -1472,7 +1472,7 @@ class VrPlayerActivity : Activity(), SensorEventListener {
             if (!audioUrl.isNullOrEmpty() && audioUrl != videoUrl) {
                 audioMediaPlayer?.release()
                 audioMediaPlayer = MediaPlayer().apply {
-                    setDataSource(this@VrPlayerActivity, Uri.parse(audioUrl), headers)
+                    setDataSource(this@LegacyVrPlayerActivity, Uri.parse(audioUrl), headers)
                     setAudioAttributes(
                         AudioAttributes.Builder()
                             .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
@@ -1485,7 +1485,7 @@ class VrPlayerActivity : Activity(), SensorEventListener {
                     }
                     setOnErrorListener { _, what, extra ->
                         loadingIndicator.visibility = View.GONE
-                        Toast.makeText(this@VrPlayerActivity, "音频异常 ($what, $extra)", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@LegacyVrPlayerActivity, "音频异常 ($what, $extra)", Toast.LENGTH_LONG).show()
                         true
                     }
                     prepareAsync()
