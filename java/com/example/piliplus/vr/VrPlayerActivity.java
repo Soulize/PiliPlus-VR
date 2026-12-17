@@ -70,6 +70,12 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private XrBridge xr;
     private ZipDepthSource zipDepthSource;
     private SurfaceTexture vrTexture;
+    private boolean directVideo;
+    private boolean directUnavailable;
+
+    private boolean wantsDirectVideo() {
+        return !directUnavailable && stereoMode == 0 && projectionMode == 0;
+    }
     private Surface vrSurface;
     private long vrWid = 0;
     private long currentMpvHandle = 0;
@@ -463,8 +469,9 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             // its GPU delegate here used to block xr.start() for seconds,
             // which showed up as a black screen on every VR entry.
 
-            // 1. Set RenderPath 1 (ToneMapper pipeline via SurfaceTexture)
-            xr.setRenderPath(1, false);
+            directVideo = wantsDirectVideo();
+            xr.setRenderPath(directVideo ? 0 : 1, false);
+            xr.setProjectionMode(projectionMode);
             curtainDurationMs = ZipDepthSource.isModelCached(getCacheDir()) ? CURTAIN_MS_CACHED : CURTAIN_MS_COLD;
             try {
                 AiDepthNative.setCurtainDuration((int) curtainDurationMs);
@@ -490,31 +497,34 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             renderWidth = dims[0];
             renderHeight = dims[1];
 
-            // The quad aspect ratio is fixed here from the decoded video size, so the
-            // cinema screen matches the real aspect (16:9, 4:3, 21:9, portrait, ...).
-            xr.createVideoSurface(renderWidth, renderHeight);
-
-            // And again now that the true aspect is known: portrait screens shrink their
-            // angular width so the long edge keeps the size the user picked.
-            applyScreenParams();
-
-            // 3. Create detached SurfaceTexture for ToneMapper
-            vrTexture = new SurfaceTexture(false);
-            vrTexture.setDefaultBufferSize(renderWidth, renderHeight);
-            vrTexture.setOnFrameAvailableListener(new SurfaceTexture.OnFrameAvailableListener() {
-                @Override
-                public void onFrameAvailable(SurfaceTexture st) {
+            // Ordinary cinema can submit mpv's buffers directly to the XR compositor.
+            // Stereo and panorama need the shader's per-eye sampling and projection.
+            if (directVideo) {
+                vrSurface = xr.createVideoSurface(renderWidth, renderHeight);
+                if (vrSurface == null) {
+                    directUnavailable = true;
+                    directVideo = false;
+                    xr.setRenderPath(1, false);
+                    Log.w(TAG, "Android swapchain unavailable, using texture rendering");
+                }
+            }
+            if (!directVideo) {
+                xr.createVideoSurface(renderWidth, renderHeight);
+                vrTexture = new SurfaceTexture(false);
+                vrTexture.setDefaultBufferSize(renderWidth, renderHeight);
+                vrTexture.setOnFrameAvailableListener(st -> {
+                    if (st != vrTexture) return;
                     frameCount.incrementAndGet();
                     lastFrameAt = SystemClock.uptimeMillis();
                     if (!curtainStarted) startCurtainFreeze();
+                }, handler);
+                if (!xr.attachSurfaceTexture(vrTexture)) {
+                    throw new IllegalStateException("Cannot attach the VR video texture");
                 }
-            }, handler);
-            boolean attached = xr.attachSurfaceTexture(vrTexture);
-            Log.i(TAG, "OpenXR attachSurfaceTexture returned: " + attached);
+                vrSurface = new Surface(vrTexture);
+            }
+            applyScreenParams();
             applyStereoMode();
-
-            // 4. Create consumer Surface for mpv
-            vrSurface = new Surface(vrTexture);
 
             // brightness, contrast, saturation ... all neutral: keep the picture exactly
             // as decoded so it does not dim a few seconds after the session starts.
@@ -532,18 +542,16 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 try { danmakuEngine.stop(); } catch (Throwable ignored) {}
             }
             danmakuEngine = new VrDanmakuEngine(this);
+            danmakuEngine.setProjectionMode(projectionMode);
             danmakuEngine.setFixedDanmakuEnabled(fixedDanmakuEnabled);
             danmakuEngine.start(xr, danmakuEnabled, subtitleEnabled,
                     SIZE_SCALES[danmakuSizeIdx], SIZE_SCALES[subtitleSizeIdx],
                     effectiveDanmakuDensityIdx(), danmakuSpanIdx);
             danmakuEngine.setDanmakuParams(danmakuDistIdx, danmakuSpanIdx, danmakuVOut);
             applyPortraitDanmakuVOutDefault(videoW, videoH);
-            // No danmaku (or CC overlay) until the intro curtain has fully
-            // parted. The reveal callback restores it, unless the AI resource
-            // policy wants it suspended anyway.
-            curtainDanmakuHidden = true;
+            // Direct surfaces have no SurfaceTexture callback or shader curtain.
+            curtainDanmakuHidden = !directVideo;
             refreshDanmakuSuspension();
-            Log.i(TAG, "Intro curtain: overlay hidden until reveal");
             reloadQualitiesTsv(true);
             pollHudState(SystemClock.uptimeMillis(), true);
 
@@ -666,23 +674,20 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         lastJavaManipulating = false;
     }
 
-    /** Rebuilds the session with a new quad aspect (e.g. next episode is 4:3). */
-    private void rebuildForVideoSize(int w, int h) {
-        Log.i(TAG, "Video aspect changed, rebuilding OpenXR session with " + w + "x" + h);
-        boolean wasRunning = isRunning;
+    // Android swapchain dimensions are immutable. Switch only between frames
+    // on the activity thread, after the current input callback has returned.
+    private void rebuildVideoOutput() {
+        boolean paused = userExplicitlyPaused;
         isRunning = false;
-        if (xr != null) {
-            try { xr.stop(); } catch (Throwable ignored) {}
-        }
-        releaseMpvToFlutterSoft();
-        teardownXrOnly(false);
-        videoW = w;
-        videoH = h;
+        handler.removeCallbacks(this);
+        teardownXrOnly(true);
         initXr();
-        if (wasRunning && xr != null) {
-            isRunning = true;
-            handler.removeCallbacks(this);
-            handler.post(this);
+        if (paused && xr != null) {
+            userExplicitlyPaused = true;
+            isPaused = true;
+            resumeGuardUntil = 0;
+            long handle = VrState.mpvHandle;
+            if (handle != 0) MpvBridge.setProp(handle, "pause", "yes");
         }
     }
 
@@ -946,7 +951,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                     }
                 }
                 currentMpvHandle = handle;
-                Log.i(TAG, "Redirecting mpv to OpenXR vrSurface (SurfaceTexture), wid=0x" + Long.toHexString(vrWid) + ", handle=0x" + Long.toHexString(handle));
+                Log.i(TAG, "Redirecting mpv to " + (directVideo ? "OpenXR Android Surface" : "SurfaceTexture") + ", wid=0x" + Long.toHexString(vrWid) + ", handle=0x" + Long.toHexString(handle));
 
                 // 1. Point mpv VO to vrSurface
                 int r1 = MpvBridge.setProp(handle, "wid", String.valueOf(vrWid));
@@ -2090,7 +2095,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private void syncAiDepth() {
         alignPanelRate();
         if (zipDepthSource == null) {
-            if (xr == null) return;
+            if (xr == null || directVideo || !VrState.aiDepthEnabled
+                    || stereoMode != 3 || projectionMode != 0) return;
             startZipDepthAsync();
             return; // the desired mode is applied when the model is ready
         }
@@ -2957,6 +2963,11 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     public void run() {
         if (!isRunning) return;
 
+        if (xr != null && directVideo != wantsDirectVideo()) {
+            rebuildVideoOutput();
+            return;
+        }
+
         // Auto-reconnect if mpvHandle changed (e.g. next episode or video switch)
         long currentHandle = VrState.mpvHandle;
         if (currentHandle != 0 && currentHandle != currentMpvHandle && vrSurface != null && vrSurface.isValid()) {
@@ -3006,7 +3017,9 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         }
         boolean idle = !interacting(now);
         if (idle) {
+            int generation = xrSessionGen;
             maybeAdaptToVideoSize(now);
+            if (generation != xrSessionGen) return;
             updateVideoCadence(now);
         }
         pollHudState(now, false);
@@ -3051,6 +3064,10 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         renderCapLongEdge = learnedCapLongEdge();
         int[] dims = fitDims(sz[0], sz[1], renderCapLongEdge);
         if (dims[0] != renderWidth || dims[1] != renderHeight) {
+            if (directVideo) {
+                if (now - lastRebuildAt >= 1500) rebuildVideoOutput();
+                return;
+            }
             Log.i(TAG, "Video size changed " + renderWidth + "x" + renderHeight
                     + " -> " + dims[0] + "x" + dims[1]
                     + " (raw " + sz[0] + "x" + sz[1] + ", cap=" + renderCapLongEdge
@@ -3099,11 +3116,15 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         lastWidAssertAt = now;
 
         try {
+            String output = MpvBridge.getProp(handle, "wid");
+            if (String.valueOf(vrWid).equals(output)) return;
+            // No frame callbacks on a direct swapchain. Require evidence of a changed output.
+            if (directVideo && (output == null || !output.matches("-?[0-9]+"))) return;
             if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "pause"))) return;
             if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "eof-reached"))) return;
             if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "paused-for-cache"))) return;
             if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "seeking"))) return;
-            if (String.valueOf(vrWid).equals(MpvBridge.getProp(handle, "wid"))) return;
+
             // Only act once the video has real parameters; otherwise we would fight the
             // player while it is still opening the file.
             String w = MpvBridge.getProp(handle, "width");
@@ -3116,7 +3137,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             widAssertCount++;
             int r = MpvBridge.setProp(handle, "wid", String.valueOf(vrWid));
             MpvBridge.setProp(handle, "android-surface-size", renderWidth + "x" + renderHeight);
-            Log.w(TAG, "Watchdog: no new frames for " + (now - lastFrameAt) + "ms, re-asserted mpv wid=0x"
+            Log.w(TAG, "Watchdog: output changed to " + output + ", re-asserted mpv wid=0x"
                     + Long.toHexString(vrWid) + " result=" + r + " (attempt " + widAssertCount + ")");
         } catch (Throwable t) {
             Log.w(TAG, "mpvOutputWatchdog failed", t);
@@ -3127,9 +3148,15 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         if (now - lastStatsAt < 3000) return;
         int total = frameCount.get();
         float scale = 1000000f;
-        Log.i(TAG, "VR stats: frames/3s=" + (total - lastStatsFrames) + " total=" + total
-                + " asserts=" + widAssertCount
-                + " lastFrameAge=" + (lastFrameAt == 0 ? -1 : (now - lastFrameAt)) + "ms"
+        long handle = VrState.mpvHandle;
+        String videoStats = directVideo ? "direct" : "texture frames/3s=" + (total - lastStatsFrames);
+        if (handle != 0 && handle == currentMpvHandle) {
+            videoStats += " hwdec=" + MpvBridge.getProp(handle, "hwdec-current")
+                    + " filterFps=" + MpvBridge.getProp(handle, "estimated-vf-fps")
+                    + " dropped=" + MpvBridge.getProp(handle, "frame-drop-count")
+                    + " decoderDropped=" + MpvBridge.getProp(handle, "decoder-frame-drop-count");
+        }
+        Log.i(TAG, "VR stats: " + videoStats + " asserts=" + widAssertCount
                 + " | ssp n=" + dbgSspN
                 + " avg=" + fmt(dbgSspN == 0 ? 0 : dbgSspNs / dbgSspN / scale)
                 + " max=" + fmt(dbgSspMaxNs / scale)

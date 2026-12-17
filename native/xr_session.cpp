@@ -3782,6 +3782,8 @@ jobject XrVideoSession::CreateVideoSurface(JNIEnv *env, int32_t width, int32_t h
 	// enfileirar buffers em vez de sempre pegar o mais recente, e USE_TIMESTAMPS
 	// o faria esperar o buffer com timestamp certo: os dois trocam latencia por
 	// sincronia de A/V, que e o oposto do que este projeto quer.
+	if(!surface_swapchain_create_supported_ || !image_layout_supported_)
+		return nullptr;
 	XrAndroidSurfaceSwapchainCreateInfoFB surface_info{
 			XR_TYPE_ANDROID_SURFACE_SWAPCHAIN_CREATE_INFO_FB};
 	surface_info.createFlags = 0;
@@ -3832,8 +3834,8 @@ jobject XrVideoSession::CreateVideoSurface(JNIEnv *env, int32_t width, int32_t h
 
 	LOGI("Video swapchain created: %dx%d (create_info_fb=%d)", width, height,
 			(int)surface_swapchain_create_supported_);
-	// Devolvemos referencia global: o Surface vai viver no lado Kotlin.
-	return env->NewGlobalRef(surface);
+	// Java owns the Surface. Only mpv's wid needs a separate global reference.
+	return surface;
 }
 
 void XrVideoSession::SetScreenParams(const ScreenParams &params)
@@ -4830,7 +4832,7 @@ void XrVideoSession::RenderFrame()
 		// while it is active; normal playback stays fully opaque (flags=0).
 		// In opaque Theater mode (!passthrough) pixels outside rounded corners are pure black,
 		// so only enable source-alpha blending on the video layer during intro curtain or passthrough.
-		cylinder.layerFlags = (tone_mapper_.CurtainActive()
+		cylinder.layerFlags = ((render_path_ == RenderPath::ToneMapped && tone_mapper_.CurtainActive())
 				|| (passthrough_enabled_.load() && projection_mode_.load() == 0 && render_path_ == RenderPath::ToneMapped))
 				? XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT : 0;
 		if(layer_settings_supported_ && layer_settings.layerFlags != 0)
