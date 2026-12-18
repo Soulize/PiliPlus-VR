@@ -122,15 +122,11 @@ XrQuaternionf QuatFromYawPitch(float yaw, float pitch)
 XrPosef ControlPose(float yaw, float pitch, const ScreenParams &params,
 		const XrVector3f &origin, bool settings)
 {
-	const float halfHeight = std::atan(std::tan(params.centralAngle * 0.5f)
-			/ std::max(0.2f, params.aspectRatio));
-	const float heightAngle = params.radius > 0.1f ? std::atan2(params.heightOffset, params.radius) : 0.0f;
-	const float hudPitch = pitch + heightAngle - std::clamp(halfHeight + 0.08f, 0.22f, 0.55f);
-	const XrQuaternionf orientation = QuatFromYawPitch(yaw, hudPitch);
+	const XrQuaternionf orientation = QuatFromYawPitch(yaw, pitch + params.controlPitch);
 	// The battery/time pill ends at row 630 of the 640-row HUD. Align the
 	// card's top edge with the HUD bottom, keeping both transparent margins.
-	const float down = settings ? (kPanelHeight + kCardHeight) * 0.5f : 0.0f;
-	const XrVector3f offset = RotateVector(orientation, XrVector3f{0.0f, -down, -kFixedUiDist});
+	const float down = settings ? (kPanelHeight + kCardHeight) * 0.5f * params.controlScale : 0.0f;
+	const XrVector3f offset = RotateVector(orientation, XrVector3f{0.0f, -down, -params.controlDistance});
 	return XrPosef{orientation, {origin.x + offset.x, origin.y + offset.y, origin.z + offset.z}};
 }
 
@@ -1172,7 +1168,7 @@ bool XrVideoSession::UpdateSettingsLayer(XrCompositionLayerQuad &layer, float ya
 	layer.subImage.imageRect.extent = XrExtent2Di{kSettingsWidth, kSettingsHeight};
 	layer.subImage.imageArrayIndex = 0;
 
-	layer.size = XrExtent2Df{kFixedSettingsW, kCardHeight};
+	layer.size = XrExtent2Df{kFixedSettingsW * params.controlScale, kCardHeight * params.controlScale};
 	layer.pose = ControlPose(yaw, pitch, params, recenter_pos, true);
 	return true;
 }
@@ -1258,7 +1254,7 @@ bool XrVideoSession::UpdateHudLayer(XrCompositionLayerQuad &layer, float yaw, fl
 	}
 
 
-	layer.size = XrExtent2Df{kPanelWidth, kPanelHeight};
+	layer.size = XrExtent2Df{kPanelWidth * params.controlScale, kPanelHeight * params.controlScale};
 	layer.pose = ControlPose(yaw, pitch, params, recenter_pos, false);
 	return true;
 }
@@ -1324,37 +1320,16 @@ bool XrVideoSession::UpdateOsdLayer(XrCompositionLayerQuad &layer, float yaw, fl
 	layer.subImage.imageRect.extent = XrExtent2Di{kOsdWidth, kOsdHeight};
 	layer.subImage.imageArrayIndex = 0;
 
-	// Toast sits just ABOVE the four circular buttons in the HUD card, i.e.
-	// well clear of the seekbar. The HUD bitmap is 1024x640 and the circles
-	// start at y=343, so the toast's bottom edge goes to y=326. Convert that
-	// pixel offset into an angle at the fixed HUD distance; since it follows
-	// hud_pitch, it tracks both screen size and source aspect ratio.
-	const float hud_dist = kFixedUiDist;
-	float hud_scale = hud_dist / 1.45f;
-	float hud_w = kHudWidth1M * hud_scale;
-	float hud_h = hud_w * (float)kHudHeight / (float)kHudWidth;
-	float half_v_angle = std::atan(std::tan(params.centralAngle * 0.5f) / std::max(0.2f, params.aspectRatio));
-	float height_angle = (params.radius > 0.1f)
-			? std::atan2(params.heightOffset, params.radius) : 0.0f;
-	float down_angle = std::clamp(half_v_angle + 0.08f, 0.22f, 0.55f);
-	float hud_pitch = pitch + height_angle - down_angle;
-
-	float osd_w = 0.65f * hud_scale;
-	float osd_h = osd_w * (float)kOsdHeight / (float)kOsdWidth;
-	const float kToastBottomPx = 326.0f;
-	float px_to_m = hud_h / (float)kHudHeight;
-	float bottom_m = ((float)kHudHeight * 0.5f - kToastBottomPx) * px_to_m;
-	float osd_pitch = hud_pitch + std::atan2(bottom_m + osd_h * 0.5f, hud_dist);
-	float cos_p = std::cos(osd_pitch);
-	float sin_p = std::sin(osd_pitch);
-
-	layer.size = XrExtent2Df{osd_w, osd_h};
-	layer.pose.orientation = QuatFromYawPitch(yaw, osd_pitch);
-	layer.pose.position = XrVector3f{
-		recenter_pos.x - std::sin(yaw) * cos_p * hud_dist,
-		recenter_pos.y + sin_p * hud_dist,
-		recenter_pos.z - std::cos(yaw) * cos_p * hud_dist
-	};
+	// Place feedback just above the controls in the same local plane.
+	const float width = 0.65f * kFixedUiDist / kHudDistance * params.controlScale;
+	const float height = width * kOsdHeight / kOsdWidth;
+	const float bottom = (0.5f - 326.0f / kHudHeight) * kPanelHeight * params.controlScale;
+	layer.size = XrExtent2Df{width, height};
+	layer.pose = ControlPose(yaw, pitch, params, recenter_pos, false);
+	const auto delta = RotateVector(layer.pose.orientation, XrVector3f{0, bottom + height * 0.5f, 0});
+	layer.pose.position.x += delta.x;
+	layer.pose.position.y += delta.y;
+	layer.pose.position.z += delta.z;
 	return true;
 }
 
@@ -2049,12 +2024,13 @@ int XrVideoSession::UpdatePointerRay(int slot, float ox, float oy, float oz, flo
 
 	ScreenParams params;
 	XrQuaternionf recenter;
-	XrVector3f recenter_pos;
+	XrVector3f recenter_pos, controlOrigin;
 	{
 		std::lock_guard<std::mutex> lock(params_mutex_);
 		params = params_;
 		recenter = recenter_orientation_;
 		recenter_pos = ScreenOriginLocked();
+		controlOrigin = recenter_position_;
 	}
 
 	const float total_yaw = YawFromQuat(recenter) + params.yawOffset + g_screen_yaw_offset.load();
@@ -2064,11 +2040,11 @@ int XrVideoSession::UpdatePointerRay(int slot, float ox, float oy, float oz, flo
 
 	if(set_vis)
 	{
-		const XrPosef card = ControlPose(total_yaw, total_pitch, params, recenter_pos, true);
+		const XrPosef card = ControlPose(YawFromQuat(recenter), PitchFromQuat(recenter), params, controlOrigin, true);
 		const auto &settings_ori = card.orientation;
 		const auto &settings_pos = card.position;
-		const float set_w = kFixedSettingsW;
-		const float set_h = kCardHeight;
+		const float set_w = kFixedSettingsW * params.controlScale;
+		const float set_h = kCardHeight * params.controlScale;
 
 		XrVector3f p_set = RotateByInverse(settings_ori, XrVector3f{ox - settings_pos.x, oy - settings_pos.y, oz - settings_pos.z});
 		XrVector3f d_set = RotateByInverse(settings_ori, XrVector3f{dx, dy, dz});
@@ -2105,11 +2081,11 @@ int XrVideoSession::UpdatePointerRay(int slot, float ox, float oy, float oz, flo
 	// 1. Check intersection with HUD Quad when HUD is visible
 	if(hud_vis)
 	{
-		const XrPosef panel = ControlPose(total_yaw, total_pitch, params, recenter_pos, false);
+		const XrPosef panel = ControlPose(YawFromQuat(recenter), PitchFromQuat(recenter), params, controlOrigin, false);
 		const auto &hud_ori = panel.orientation;
 		const auto &hud_pos = panel.position;
-		const float hud_w = kPanelWidth;
-		const float hud_h = kPanelHeight;
+		const float hud_w = kPanelWidth * params.controlScale;
+		const float hud_h = kPanelHeight * params.controlScale;
 
 		XrVector3f p_hud = RotateByInverse(hud_ori, XrVector3f{ox - hud_pos.x, oy - hud_pos.y, oz - hud_pos.z});
 		XrVector3f d_hud = RotateByInverse(hud_ori, XrVector3f{dx, dy, dz});
@@ -5168,10 +5144,10 @@ void XrVideoSession::RenderFrame()
 			std::lock_guard<std::mutex> lock(params_mutex_);
 			params = params_;
 			recenter = recenter_orientation_;
-			set_recenter_pos = ScreenOriginLocked();
+			set_recenter_pos = recenter_position_;
 		}
-		float total_yaw = YawFromQuat(recenter) + params.yawOffset + frame_screen_yaw;
-		float total_pitch = PitchFromQuat(recenter) + frame_screen_pitch;
+		float total_yaw = YawFromQuat(recenter);
+		float total_pitch = PitchFromQuat(recenter);
 		if(UpdateSettingsLayer(settings_layer, total_yaw, total_pitch, params, set_recenter_pos))
 		{
 			if(image_layout_supported_)
@@ -5198,10 +5174,10 @@ void XrVideoSession::RenderFrame()
 			std::lock_guard<std::mutex> lock(params_mutex_);
 			params = params_;
 			recenter = recenter_orientation_;
-			hud_recenter_pos = ScreenOriginLocked();
+			hud_recenter_pos = recenter_position_;
 		}
-		float total_yaw = YawFromQuat(recenter) + params.yawOffset + frame_screen_yaw;
-		float total_pitch = PitchFromQuat(recenter) + frame_screen_pitch;
+		float total_yaw = YawFromQuat(recenter);
+		float total_pitch = PitchFromQuat(recenter);
 		if(UpdateHudLayer(hud_layer, total_yaw, total_pitch, params, hud_recenter_pos))
 		{
 			if(loading_visible_.load())
@@ -5234,10 +5210,10 @@ void XrVideoSession::RenderFrame()
 			std::lock_guard<std::mutex> lock(params_mutex_);
 			params = params_;
 			recenter = recenter_orientation_;
-			osd_recenter_pos = ScreenOriginLocked();
+			osd_recenter_pos = recenter_position_;
 		}
-		float total_yaw = YawFromQuat(recenter) + params.yawOffset + frame_screen_yaw;
-		float total_pitch = PitchFromQuat(recenter) + frame_screen_pitch;
+		float total_yaw = YawFromQuat(recenter);
+		float total_pitch = PitchFromQuat(recenter);
 		if(UpdateOsdLayer(osd_layer, total_yaw, total_pitch, params, osd_recenter_pos))
 		{
 			if(image_layout_supported_)

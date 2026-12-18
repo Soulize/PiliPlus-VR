@@ -57,6 +57,9 @@ struct ScreenParams
 	// Quanto a tela curva, de 0 (plana) a 1 (olho no centro do cilindro).
 	// O padrao e sutil: a curvatura maxima abraca demais quem assiste.
 	float curvature = 0.35f;
+	float controlScale = 1.0f;
+	float controlDistance = 1.4f;
+	float controlPitch = -0.17453293f;
 	float shiftRight = 0.0f;     // metres along the recentered horizontal axis
 	float shiftUp = 0.0f;        // metres along world up
 };

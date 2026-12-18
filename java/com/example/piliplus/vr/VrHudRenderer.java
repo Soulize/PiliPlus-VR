@@ -110,8 +110,8 @@ public final class VrHudRenderer {
     private static final float ROW_X1 = 984f;
     private static final float ROW_GAP = 10f;
 
-    private static final float TAB0_Y0 = 108f;
-    private static final float TAB0_STEP = 68f;
+    private static final float TAB0_Y0 = 104f;
+    private static final float TAB0_STEP = 49f;
     private static final float TAB1_Y0 = 104f;
     private static final float TAB1_STEP = 56f;
     private static final float TAB2_Y0 = 132f;
@@ -664,7 +664,7 @@ public final class VrHudRenderer {
     }
 
     public Bitmap renderSettingsCard(
-            int settingsTab,
+            int settingsTab, int[] adjustments,
             List<QualityOption> qualities,
             int currentQualityCode,
             boolean limit4k,
@@ -702,12 +702,12 @@ public final class VrHudRenderer {
         c.drawPath(scratchPath, segTrackBgPaint);
         c.drawPath(scratchPath, optBorderPaint);
 
-        String[] tabs = {"📺 画面设置", "💬 弹幕字幕", "🎬 视频3D/全景", "✨ AI 3D"};
+        String[] tabs = {"📺 画面设置", "💬 弹幕字幕", "🎬 视频3D/全景", "✨ AI 3D", "控制栏"};
         float segPad = 4f;
         float segGap = 6f;
-        float tabW = (segTrack.width() - segPad * 2f - segGap * 3f) / 4f;
+        float tabW = (segTrack.width() - segPad * 2f - segGap * (tabs.length - 1)) / tabs.length;
         float tabY = segTrack.centerY();
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < tabs.length; i++) {
             float tx = segTrack.left + segPad + i * (tabW + segGap);
             RectF tr = new RectF(tx, segTrack.top + segPad, tx + tabW, segTrack.bottom - segPad);
             boolean isTabSel = (settingsTab == i);
@@ -736,8 +736,8 @@ public final class VrHudRenderer {
 
         // --- 2. Tab Contents ---
         if (settingsTab == 0) {
-            String[] rowLabels = {"\u89c6\u9891\u5206\u8fa8\u7387", "\u5206\u8fa8\u7387\u9650\u5236", "\u753b\u9762\u66f2\u7387", "\u753b\u9762\u4fef\u4ef0", "\u8fdb\u5165\u80cc\u666f"};
-            for (int r = 0; r < 5; r++) {
+            String[] rowLabels = {"\u89c6\u9891\u5206\u8fa8\u7387", "\u5206\u8fa8\u7387\u9650\u5236", "\u753b\u9762\u66f2\u7387", "\u753b\u9762\u4fef\u4ef0", "\u8fdb\u5165\u80cc\u666f", "水平平移", "垂直平移"};
+            for (int r = 0; r < rowLabels.length; r++) {
                 float cy = TAB0_Y0 + r * TAB0_STEP;
                 drawRowLabel(c, rowLabels[r], SET_INNER_L, cy);
                 if (r == 0) {
@@ -771,6 +771,11 @@ public final class VrHudRenderer {
                     drawRowPills(c, cy,
                             new String[]{"\u900f\u89c6 (\u9ed8\u8ba4\u5b9e\u666f)", "\u5168\u9ed1 (\u6c89\u6d78\u5f71\u9662)"},
                             defaultPassthrough ? 0 : 1, 40f, 11.5f);
+                } else {
+                    String minus = r == 5 ? "左 " : "下 ";
+                    String plus = r == 5 ? "右 " : "上 ";
+                    drawRowPills(c, cy, new String[]{minus + "10", minus + "1",
+                            adjustments[r - 5] + " cm · 归零", plus + "1", plus + "10"}, -1, 38f, 10f);
                 }
             }
         } else if (settingsTab == 1) {
@@ -885,6 +890,18 @@ public final class VrHudRenderer {
                             aiEdgeEnhanceIdx, 35f, 10f);
                 }
             }
+        } else if (settingsTab == 4) {
+            String[] labels = {"大小", "距离", "俯仰"};
+            String[][] buttons = {
+                {"-10%", "-5%", adjustments[2] + "% · 复位", "+5%", "+10%"},
+                {"-20 cm", "-5 cm", adjustments[3] + " cm · 复位", "+5 cm", "+20 cm"},
+                {"下 5°", "下 1°", adjustments[4] + "° · 复位", "上 1°", "上 5°"}
+            };
+            for (int r = 0; r < labels.length; r++) {
+                float cy = TAB2_Y0 + r * TAB2_STEP;
+                drawRowLabel(c, labels[r], SET_INNER_L, cy);
+                drawRowPills(c, cy, buttons[r], -1, 44f, 12f);
+            }
         }
         return settingsBitmap;
     }
@@ -957,18 +974,28 @@ public final class VrHudRenderer {
             return true;
         }
 
-        // 2. Category Tabs (4 segmented controls spanning [40..922])
+        // 2. Category Tabs (5 segmented controls spanning [40..922])
         if (py >= 16f && py <= 68f && px >= SET_INNER_L && px <= 922f) {
             float tabSpan = 922f - SET_INNER_L;
-            int tabIdx = Math.max(0, Math.min(3, (int) (((px - SET_INNER_L) / tabSpan) * 4f)));
+            int tabIdx = Math.max(0, Math.min(4, (int) (((px - SET_INNER_L) / tabSpan) * 5f)));
             activity.setSettingsTab(tabIdx);
             return true;
         }
 
         int currentTab = activity.getSettingsTab();
+        if (currentTab == 4) {
+            int row = Math.round((py - TAB2_Y0) / TAB2_STEP);
+            if (row < 0 || row >= 3 || Math.abs(py - (TAB2_Y0 + row * TAB2_STEP)) > 24f) {
+                return false;
+            }
+            int button = pickRowPill(px, 5);
+            if (button < 0) return false;
+            activity.adjustPanel(row + 2, button);
+            return true;
+        }
         if (currentTab == 0) {
             int row = Math.round((py - TAB0_Y0) / TAB0_STEP);
-            if (row < 0 || row >= 5 || Math.abs(py - (TAB0_Y0 + row * TAB0_STEP)) > 26f) {
+            if (row < 0 || row >= 7 || Math.abs(py - (TAB0_Y0 + row * TAB0_STEP)) > 23f) {
                 return false;
             }
             int idx;
@@ -988,6 +1015,9 @@ public final class VrHudRenderer {
             } else if (row == 4) {
                 idx = pickRowPill(px, 2);
                 if (idx >= 0) { activity.setDefaultPassthroughFromSettings(idx == 0); return true; }
+            } else {
+                idx = pickRowPill(px, 5);
+                if (idx >= 0) { activity.adjustPanel(row - 5, idx); return true; }
             }
         } else if (currentTab == 1) {
             int row = Math.round((py - TAB1_Y0) / TAB1_STEP);

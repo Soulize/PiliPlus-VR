@@ -151,6 +151,26 @@ class _VrSettingsPageState extends State<VrSettingsPage> {
     );
   }
 
+  Widget controlSlider(String key, String title, String unit, int initial, int min, int max) {
+    final value = (values[key] as int? ?? initial).clamp(min, max);
+    return ListTile(
+      title: Text('$title  $value$unit'),
+      trailing: IconButton(
+        tooltip: '恢复默认值',
+        icon: const Icon(Icons.restore),
+        onPressed: () => save(key, initial),
+      ),
+      subtitle: Slider(
+        min: min.toDouble(),
+        max: max.toDouble(),
+        divisions: max - min,
+        value: value.toDouble(),
+        onChanged: (v) => setState(() => values[key] = v.round()),
+        onChangeEnd: (v) => save(key, v.round()),
+      ),
+    );
+  }
+
   Widget slider(String key, String title, double fallback, double min, double max) {
     final value = ((values[key] as num?)?.toDouble() ?? fallback).clamp(min, max).toDouble();
     final label = key == 'screen_fov'
@@ -187,8 +207,12 @@ class _VrSettingsPageState extends State<VrSettingsPage> {
                       section('2D 启动窗口'),
                       choice('launch_mode', '启动布局', [
                         '平板横屏 · 1280 × 800 dp（16:10）',
+                        '平板横屏 · 1024 × 640 dp（16:10）',
+                        '平板横屏 · 800 × 500 dp（16:10）',
                         '手机竖屏 · 450 × 800 dp（9:16）',
-                      ], 0),
+                        '手机竖屏 · 360 × 640 dp（9:16）',
+                        '手机竖屏 · 320 × 568 dp',
+                      ], 0, codes: [0, 2, 3, 1, 4, 5]),
                       const Padding(
                         padding: EdgeInsets.symmetric(horizontal: 16),
                         child: Text('关闭当前窗口后，从应用库重新启动生效。'),
@@ -216,6 +240,11 @@ class _VrSettingsPageState extends State<VrSettingsPage> {
                       translation('shift_up_cm', '垂直平移', '下', '上'),
                       choice('screen_curve_idx', '屏幕曲率', ['平面', '微曲 40%', '标准 70%', '环幕 100%'], 1),
                       choice('pitch_idx', '画面仰角', ['平视 0°', '微仰 15°', '仰视 30°', '半躺 45°', '卧姿 65°'], 0),
+                      const Divider(),
+                      section('控制栏'),
+                      controlSlider('control_scale_pct', '大小', '%', 100, 70, 140),
+                      controlSlider('control_distance_cm', '距离', ' cm', 140, 90, 220),
+                      controlSlider('control_pitch_deg', '俯仰', '°', -10, -30, 15),
                       const Divider(),
                       section('弹幕与字幕'),
                       toggle('danmaku_enabled', '显示弹幕', true),

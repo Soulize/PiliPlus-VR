@@ -243,6 +243,126 @@
                 android:name="com.oculus.vr.focusaware"
                 android:value="true" />
         </activity>
+        <activity
+            android:name=".TabletMediumActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:theme="@style/LaunchTheme"
+            android:windowSoftInputMode="adjustResize">
+
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
+
+            <meta-data
+                android:name="io.flutter.embedding.android.NormalTheme"
+                android:resource="@style/NormalTheme" />
+
+            <layout android:defaultWidth="1024dp" android:defaultHeight="640dp" />
+            <meta-data
+                android:name="com.oculus.vrshell.free_resizing"
+                android:value="true" />
+            <meta-data
+                android:name="com.oculus.vrshell.free_resizing_lock_aspect_ratio"
+                android:value="false" />
+            <meta-data
+                android:name="com.oculus.vr.focusaware"
+                android:value="true" />
+        </activity>
+        <activity
+            android:name=".TabletSmallActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:theme="@style/LaunchTheme"
+            android:windowSoftInputMode="adjustResize">
+
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
+
+            <meta-data
+                android:name="io.flutter.embedding.android.NormalTheme"
+                android:resource="@style/NormalTheme" />
+
+            <layout android:defaultWidth="500dp" android:defaultHeight="800dp" />
+            <meta-data
+                android:name="com.oculus.vrshell.free_resizing"
+                android:value="true" />
+            <meta-data
+                android:name="com.oculus.vrshell.free_resizing_lock_aspect_ratio"
+                android:value="false" />
+            <meta-data
+                android:name="com.oculus.vr.focusaware"
+                android:value="true" />
+        </activity>
+        <activity
+            android:name=".PhoneMediumActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:theme="@style/LaunchTheme"
+            android:windowSoftInputMode="adjustResize">
+
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
+
+            <meta-data
+                android:name="io.flutter.embedding.android.NormalTheme"
+                android:resource="@style/NormalTheme" />
+
+            <layout android:defaultWidth="360dp" android:defaultHeight="640dp" />
+            <meta-data
+                android:name="com.oculus.vrshell.free_resizing"
+                android:value="true" />
+            <meta-data
+                android:name="com.oculus.vrshell.free_resizing_lock_aspect_ratio"
+                android:value="false" />
+            <meta-data
+                android:name="com.oculus.vr.focusaware"
+                android:value="true" />
+        </activity>
+        <activity
+            android:name=".PhoneSmallActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:theme="@style/LaunchTheme"
+            android:windowSoftInputMode="adjustResize">
+
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
+
+            <meta-data
+                android:name="io.flutter.embedding.android.NormalTheme"
+                android:resource="@style/NormalTheme" />
+
+            <layout android:defaultWidth="320dp" android:defaultHeight="568dp" />
+            <meta-data
+                android:name="com.oculus.vrshell.free_resizing"
+                android:value="true" />
+            <meta-data
+                android:name="com.oculus.vrshell.free_resizing_lock_aspect_ratio"
+                android:value="false" />
+            <meta-data
+                android:name="com.oculus.vr.focusaware"
+                android:value="true" />
+        </activity>
         <activity-alias
             android:name=".TabletLauncher"
             android:targetActivity=".MainActivity"
@@ -262,6 +382,70 @@
         <activity-alias
             android:name=".PhoneLauncher"
             android:targetActivity=".PhoneActivity"
+            android:enabled="false"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="com.oculus.intent.category.2D" />
+            </intent-filter>
+            <meta-data android:name="com.oculus.vrshell.free_resizing" android:value="true" />
+            <meta-data android:name="com.oculus.vrshell.free_resizing_lock_aspect_ratio" android:value="false" />
+        </activity-alias>
+        <activity-alias
+            android:name=".TabletMediumLauncher"
+            android:targetActivity=".TabletMediumActivity"
+            android:enabled="false"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="com.oculus.intent.category.2D" />
+            </intent-filter>
+            <meta-data android:name="com.oculus.vrshell.free_resizing" android:value="true" />
+            <meta-data android:name="com.oculus.vrshell.free_resizing_lock_aspect_ratio" android:value="false" />
+        </activity-alias>
+        <activity-alias
+            android:name=".TabletSmallLauncher"
+            android:targetActivity=".TabletSmallActivity"
+            android:enabled="false"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="com.oculus.intent.category.2D" />
+            </intent-filter>
+            <meta-data android:name="com.oculus.vrshell.free_resizing" android:value="true" />
+            <meta-data android:name="com.oculus.vrshell.free_resizing_lock_aspect_ratio" android:value="false" />
+        </activity-alias>
+        <activity-alias
+            android:name=".PhoneMediumLauncher"
+            android:targetActivity=".PhoneMediumActivity"
+            android:enabled="false"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="com.oculus.intent.category.2D" />
+            </intent-filter>
+            <meta-data android:name="com.oculus.vrshell.free_resizing" android:value="true" />
+            <meta-data android:name="com.oculus.vrshell.free_resizing_lock_aspect_ratio" android:value="false" />
+        </activity-alias>
+        <activity-alias
+            android:name=".PhoneSmallLauncher"
+            android:targetActivity=".PhoneSmallActivity"
             android:enabled="false"
             android:exported="true">
             <meta-data

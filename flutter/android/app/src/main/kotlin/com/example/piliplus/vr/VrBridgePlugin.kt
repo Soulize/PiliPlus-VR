@@ -35,31 +35,35 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
     private fun launcher(name: String) =
         ComponentName(activity, "com.example.piliplus.$name")
 
-    private fun selectLauncher(phone: Boolean) {
+    private val launchers = listOf(
+        "TabletLauncher", "PhoneLauncher", "TabletMediumLauncher",
+        "TabletSmallLauncher", "PhoneMediumLauncher", "PhoneSmallLauncher"
+    )
+
+    private fun selectLauncher(index: Int) {
+        val selected = launchers[index]
         val manager = activity.packageManager
-        val tabletEntry = launcher("TabletLauncher")
-        val phoneEntry = launcher("PhoneLauncher")
-        val enable = if (phone) phoneEntry else tabletEntry
-        val disable = if (phone) tabletEntry else phoneEntry
         val flags = PackageManager.DONT_KILL_APP
         val on = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         val off = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         if (Build.VERSION.SDK_INT >= 33) {
-            manager.setComponentEnabledSettings(listOf(
-                PackageManager.ComponentEnabledSetting(enable, on, flags),
-                PackageManager.ComponentEnabledSetting(disable, off, flags)
-            ))
+            manager.setComponentEnabledSettings(launchers.map { name ->
+                PackageManager.ComponentEnabledSetting(launcher(name), if (name == selected) on else off, flags)
+            })
         } else {
-            manager.setComponentEnabledSetting(enable, on, flags)
-            manager.setComponentEnabledSetting(disable, off, flags)
+            manager.setComponentEnabledSetting(launcher(selected), on, flags)
+            for (name in launchers) {
+                if (name != selected) manager.setComponentEnabledSetting(launcher(name), off, flags)
+            }
         }
     }
 
     private fun readSettings(): Map<String, Any?> {
         val values = mutableMapOf<String, Any?>()
         values.putAll(settings.all)
-        values["launch_mode"] = if (activity.packageManager.getComponentEnabledSetting(
-            launcher("PhoneLauncher")) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) 1 else 0
+        values["launch_mode"] = launchers.indexOfFirst {
+            activity.packageManager.getComponentEnabledSetting(launcher(it)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        }.coerceAtLeast(0)
         if (!settings.contains("limit_4k")) {
             values["limit_4k"] = java.io.File(activity.filesDir, "vr_limit_4k").exists() ||
                 (VrState.readHiveBool(activity, "vrLimit4k")
@@ -72,7 +76,10 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
     private fun saveSetting(key: String, value: Any) {
         val edit = settings.edit()
         when (key) {
-            "launch_mode" -> return selectLauncher(value == 1)
+            "launch_mode" -> return selectLauncher(value as Int)
+            "control_scale_pct" -> edit.putInt(key, (value as Int).coerceIn(70, 140))
+            "control_distance_cm" -> edit.putInt(key, (value as Int).coerceIn(90, 220))
+            "control_pitch_deg" -> edit.putInt(key, (value as Int).coerceIn(-30, 15))
             "shift_right_cm", "shift_up_cm" -> edit.putInt(key, (value as Int).coerceIn(-200, 200))
             "auto_enter_vr" -> return VrState.setAutoEnter(activity, value as Boolean)
             "intro_curtain", "limit_4k", "default_passthrough", "danmaku_enabled",

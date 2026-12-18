@@ -64,3 +64,7 @@ open class MainActivity : AudioServiceActivity() {
         AndroidHelper.isPipMode = isInPictureInPictureMode
     }
 }
+class TabletMediumActivity : MainActivity()
+class TabletSmallActivity : MainActivity()
+class PhoneMediumActivity : MainActivity()
+class PhoneSmallActivity : MainActivity()

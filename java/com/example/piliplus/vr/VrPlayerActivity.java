@@ -145,7 +145,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private int danmakuSpanIdx = 0;     // 0=仅视频, 1=广角130, 2=180全景包围, 3=3D环绕跑道
     private boolean danmakuVOut = false; // false=仅视频高度, true=天幕地面延展
     private int lastVOutOrientSign = 0; // -1=竖屏, 1=横屏
-    private int settingsTab = 0;        // 0=画面与分辨率, 1=弹幕与字幕, 2=3D立体效果
+    private int settingsTab = 0;
     private int projectionMode = 0;     // 0=Cinema, 1=VR180, 2=VR180_SBS, 3=VR180_OU, 4=VR360, 5=VR360_SBS, 6=VR360_OU
     private int stereoArrangement = 0;  // 0=SBS (左右), 1=OU (上下)
     private boolean sbsUncompressed = false; // true = Full-SBS (uncompressed), false = Half-SBS (compressed)
@@ -235,7 +235,37 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private static final float DEFAULT_DIST = 2.5f;     // metres
     private float screenFov = DEFAULT_FOV;
     private float screenDist = DEFAULT_DIST;
-    private float screenShiftRight, screenShiftUp;
+    private enum Adjustment {
+        RIGHT("shift_right_cm", -200, 200, 0, 10, 1),
+        UP("shift_up_cm", -200, 200, 0, 10, 1),
+        SCALE("control_scale_pct", 70, 140, 100, 10, 5),
+        DISTANCE("control_distance_cm", 90, 220, 140, 20, 5),
+        PITCH("control_pitch_deg", -30, 15, -10, 5, 1);
+
+        final String key;
+        final int min, max, initial, coarse, fine;
+
+        Adjustment(String key, int min, int max, int initial, int coarse, int fine) {
+            this.key = key;
+            this.min = min;
+            this.max = max;
+            this.initial = initial;
+            this.coarse = coarse;
+            this.fine = fine;
+        }
+    }
+
+    private final int[] adjustments = new int[Adjustment.values().length];
+
+    public void adjustPanel(int row, int button) {
+        Adjustment option = Adjustment.values()[row];
+        int[] steps = {-option.coarse, -option.fine, 0, option.fine, option.coarse};
+        int next = button == 2 ? option.initial : adjustments[row] + steps[button];
+        adjustments[row] = clampi(next, option.min, option.max);
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(option.key, adjustments[row]).apply();
+        applyScreenParams();
+        updateHud();
+    }
     private boolean sizeStickEngaged = false;
     private boolean distStickEngaged = false;
     private long lastTouchAtMs = 0;
@@ -309,8 +339,9 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 screenFov = clamp(sp.getFloat("screen_fov", DEFAULT_FOV), MIN_FOV, MAX_FOV);
                 screenDist = clamp(sp.getFloat("screen_dist", DEFAULT_DIST), MIN_DIST, MAX_DIST);
             }
-            screenShiftRight = sp.getInt("shift_right_cm", 0) / 100f;
-            screenShiftUp = sp.getInt("shift_up_cm", 0) / 100f;
+            for (Adjustment option : Adjustment.values()) {
+            adjustments[option.ordinal()] = clampi(sp.getInt(option.key, option.initial), option.min, option.max);
+        }
             introCurtain = sp.getBoolean("intro_curtain", false);
             stereoArrangement = clampi(sp.getInt("stereo_arrangement", 0), 0, 1);
             int projection = clampi(sp.getInt("projection_idx", 0), 0, 4);
@@ -1184,7 +1215,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         }
         try {
             Bitmap bmp = hudRenderer.renderSettingsCard(
-                    settingsTab,
+                    settingsTab, adjustments,
                     qualityOptions,
                     currentQualityCode,
                     isLimit4k(),
@@ -1412,7 +1443,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     public int getSettingsTab() { return settingsTab; }
 
     public void setSettingsTab(int tab) {
-        settingsTab = clampi(tab, 0, 3);
+        settingsTab = clampi(tab, 0, 4);
         updateHud();
     }
 
@@ -2285,7 +2316,9 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         float curve = (cIdx == 0) ? 0.05f : CURVE_VALUES[cIdx];
         float dmParam = 1000.0f + (sIdx * 100f) + (danmakuVOut ? 10f : 0f) + dIdx;
         xr.setScreenParams(screenDist, fov, dmParam, screenPitchOffset, curve,
-                screenShiftRight, screenShiftUp);
+                adjustments[Adjustment.RIGHT.ordinal()] / 100f, adjustments[Adjustment.UP.ordinal()] / 100f,
+                adjustments[Adjustment.SCALE.ordinal()] / 100f, adjustments[Adjustment.DISTANCE.ordinal()] / 100f,
+                (float) Math.toRadians(adjustments[Adjustment.PITCH.ordinal()]));
         xr.setScreenOffset(screenPitchOffset, screenYawOffset);
         AiDepthNative.syncBaseScreenState(screenFov, screenDist);
         if (danmakuEngine != null) {
