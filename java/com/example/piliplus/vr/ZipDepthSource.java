@@ -39,8 +39,11 @@ public final class ZipDepthSource {
     private static final String MODEL_ASSET_CPU = "zipdepth_256_int8dr.tflite";
     private static final String KERNEL_CACHE_DIR = "depth-kernels";
 
-    public static final int DEFAULT_MAPS_PER_SECOND = 20;
-    public static final int EXPERIMENTAL_MAPS_PER_SECOND = 30;
+    public static final int DEFAULT_MAPS_PER_SECOND = 30;
+
+    static int normalizeRate(int rate) {
+        return rate == 20 || rate == 60 ? rate : DEFAULT_MAPS_PER_SECOND;
+    }
     private static final int MIN_ADAPTIVE_GPU_MAPS = 12;
     private static final int MIN_ADAPTIVE_CPU_MAPS = 8;
     private static final long ADAPT_EVAL_INTERVAL_NS = 2_000_000_000L;
@@ -56,8 +59,8 @@ public final class ZipDepthSource {
 
     private volatile boolean running = false;
     private volatile boolean enabled = false;
-    private volatile int targetMapsPerSecond = EXPERIMENTAL_MAPS_PER_SECOND;
-    private volatile int effectiveMapsPerSecond = EXPERIMENTAL_MAPS_PER_SECOND;
+    private volatile int targetMapsPerSecond = DEFAULT_MAPS_PER_SECOND;
+    private volatile int effectiveMapsPerSecond = DEFAULT_MAPS_PER_SECOND;
     private volatile boolean fastEma = true;
     private Thread worker;
 
@@ -105,7 +108,7 @@ public final class ZipDepthSource {
     private int adaptDropStreak = 0;
     private int adaptInferLagStreak = 0;
     private boolean adaptPendingDropVerify = false;
-    private int adaptDropOriginRate = EXPERIMENTAL_MAPS_PER_SECOND;
+    private int adaptDropOriginRate = DEFAULT_MAPS_PER_SECOND;
     private float adaptDropOriginMissedPct = 0f;
     private boolean adaptDropLocked = false;
     private long adaptInferWindowNs = 0L;
@@ -330,8 +333,7 @@ public final class ZipDepthSource {
     }
 
     public void setTargetMapsPerSecond(int maps) {
-        int next = maps >= EXPERIMENTAL_MAPS_PER_SECOND
-                ? EXPERIMENTAL_MAPS_PER_SECOND : DEFAULT_MAPS_PER_SECOND;
+        int next = normalizeRate(maps);
         synchronized (stateLock) {
             if (next == targetMapsPerSecond) return;
             targetMapsPerSecond = next;

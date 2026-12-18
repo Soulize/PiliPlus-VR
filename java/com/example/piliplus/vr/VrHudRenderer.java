@@ -877,8 +877,8 @@ public final class VrHudRenderer {
                             (ai3dActive && VrState.showDepthMap) ? 1 : 0, 35f, 10f);
                 } else if (r == 5) {
                     drawRowPills(c, cy,
-                            new String[]{"\u6807\u51c6 20 \u5f20/\u79d2", "\u5b9e\u9a8c 30 \u5f20/\u79d2"},
-                            depthTargetMapsPerSec >= 30 ? 1 : 0, 35f, 10f);
+                            new String[]{"20 张/秒", "30 张/秒", "60 张/秒"},
+                            depthTargetMapsPerSec == 60 ? 2 : depthTargetMapsPerSec == 30 ? 1 : 0, 35f, 10f);
                 } else if (r == 6) {
                     drawRowPills(c, cy,
                             new String[]{"\u5173\u95ed (\u67d4\u548c)", "\u5747\u8861 (\u63a8\u8350)", "\u5f3a\u9510\u5316"},
@@ -1066,8 +1066,11 @@ public final class VrHudRenderer {
                 idx = pickRowPill(px, 2);
                 if (idx >= 0) { activity.setShowDepthFromSettings(idx == 1); return true; }
             } else if (row == 5) {
-                idx = pickRowPill(px, 2);
-                if (idx >= 0) { activity.setDepthRateCapFromSettings(idx == 1 ? 30 : 20); return true; }
+                idx = pickRowPill(px, 3);
+                if (idx >= 0) {
+                    activity.setDepthRateCapFromSettings(idx == 2 ? 60 : idx == 1 ? 30 : 20);
+                    return true;
+                }
             } else if (row == 6) {
                 idx = pickRowPill(px, 3);
                 if (idx >= 0) { activity.setAiEdgeEnhanceFromSettings(idx); return true; }

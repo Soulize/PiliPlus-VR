@@ -95,6 +95,18 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "getVrSettings" -> result.success(readSettings())
+            "restoreVrPlaybackDefaults" -> {
+                val edit = settings.edit()
+                for (key in listOf("intro_curtain", "default_passthrough", "stereo_mode",
+                    "synth_3d_level", "sub_prot_idx", "ai_depth_enabled", "depth_rate",
+                    "ai_edge_enhance_idx")) {
+                    edit.remove(key)
+                }
+                edit.apply()
+                VrState.setAutoEnter(activity, true)
+                VrState.aiDepthEnabled = true
+                result.success(readSettings())
+            }
             "setVrSetting" -> {
                 saveSetting(requireNotNull(call.argument<String>("key")),
                     requireNotNull(call.argument<Any>("value")))

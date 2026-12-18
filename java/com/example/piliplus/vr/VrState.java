@@ -29,7 +29,7 @@ public final class VrState {
     public static volatile boolean vrActive = false;
     public static volatile boolean vrStarting = false;
     /** Depth source for synthetic 3D: false = stock heuristic, true = ZipDepth. */
-    public static volatile boolean aiDepthEnabled = false;
+    public static volatile boolean aiDepthEnabled = true;
     public static volatile boolean showDepthMap = false;
     public static volatile boolean vrAutoEnter = true;
     public static volatile Activity main2DActivity = null;

@@ -44,6 +44,31 @@ class _VrSettingsPageState extends State<VrSettingsPage> {
     }
   }
 
+  Future<void> restorePlaybackDefaults() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('应用播放默认值？'),
+        content: const Text('自动进入 VR，开启透视，关闭拉幕。巨幕使用强档 AI 合成 3D 和 ZipDepth，关闭底部字幕保护，深度图上限 30 张/秒，边缘增强设为均衡。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('应用')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final data = await channel.invokeMapMethod<String, dynamic>('restoreVrPlaybackDefaults');
+      if (!mounted) return;
+      setState(() {
+        values.clear();
+        values.addAll(data ?? {});
+      });
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('应用失败，请重试')));
+    }
+  }
+
   Widget section(String title) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
     child: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(
@@ -146,7 +171,7 @@ class _VrSettingsPageState extends State<VrSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final projection = values['projection_idx'] ?? 0;
-    final stereo = values['stereo_mode'] ?? 0;
+    final stereo = values['stereo_mode'] ?? 3;
     final in3d = projection == 0 ? stereo != 0 : projection == 2 || projection == 4;
     const sizes = ['小 75%', '标准 100%', '大 125%', '特大 150%'];
     return Scaffold(
@@ -170,12 +195,17 @@ class _VrSettingsPageState extends State<VrSettingsPage> {
                       ),
                       const Divider(),
                       section('沉浸播放'),
+                      ListTile(
+                        title: const Text('应用播放默认值'),
+                        trailing: const Icon(Icons.restore),
+                        onTap: restorePlaybackDefaults,
+                      ),
                       toggle('auto_enter_vr', '自动进入 VR', true),
-                      toggle('intro_curtain', '开场拉幕动画', true, '关闭后直接播放，跳过首帧停顿'),
+                      toggle('intro_curtain', '开场拉幕动画', false, '关闭后直接播放，跳过首帧停顿'),
                       toggle('default_passthrough', '默认开启透视', true, '关闭后使用全黑影院背景'),
                       toggle('limit_4k', '限制渲染分辨率', false, '开启后将长边限制在 2560 像素'),
                       choice('projection_idx', '播放格式', ['巨幕影院', 'VR180', '双目 180°', 'VR360', '双目 360°'], 0),
-                      choice('stereo_mode', '巨幕立体模式', ['普通 2D', '左右 3D（SBS）', '上下 3D（OU）', 'AI 合成 3D'], 0),
+                      choice('stereo_mode', '巨幕立体模式', ['普通 2D', '左右 3D（SBS）', '上下 3D（OU）', 'AI 合成 3D'], 3),
                       choice('stereo_arrangement', '双目全景排列', ['左右（SBS）', '上下（OU）'], 0),
                       toggle('sbs_uncompressed', '全宽 SBS', false, '关闭后使用半宽 SBS'),
                       const Divider(),
@@ -199,10 +229,10 @@ class _VrSettingsPageState extends State<VrSettingsPage> {
                       choice('subtitle_size_idx', '字幕字号', sizes, 1),
                       const Divider(),
                       section('AI 合成 3D'),
-                      choice('synth_3d_level', '立体强度', ['弱', '中', '强'], 1, codes: [1, 2, 3]),
-                      choice('sub_prot_idx', '底部字幕保护区', ['关闭', '10%', '16%', '22%', '28%'], 2),
-                      toggle('ai_depth_enabled', '使用 ZipDepth AI', false, '关闭后使用内置景深算法'),
-                      choice('depth_rate', '深度图帧率上限', ['20 张/秒', '30 张/秒'], 30, codes: [20, 30]),
+                      choice('synth_3d_level', '立体强度', ['弱', '中', '强'], 3, codes: [1, 2, 3]),
+                      choice('sub_prot_idx', '底部字幕保护区', ['关闭', '10%', '16%', '22%', '28%'], 0),
+                      toggle('ai_depth_enabled', '使用 ZipDepth AI', true, '关闭后使用内置景深算法'),
+                      choice('depth_rate', '深度图帧率上限', ['20 张/秒', '30 张/秒', '60 张/秒'], 30, codes: [20, 30, 60]),
                       choice('ai_edge_enhance_idx', '边缘增强', ['关闭', '均衡', '强锐化'], 1),
                       toggle('show_depth_map', '显示调试深度图', false, '红色表示近处，蓝色表示远处'),
                     ],

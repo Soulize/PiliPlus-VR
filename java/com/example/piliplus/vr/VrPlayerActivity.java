@@ -104,8 +104,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private float anchorScreenPitch = 0.0f;
     private boolean resBadgeShown = false;
     private boolean exited = false;
-    private int stereoMode = 0; // 0=2D, 1=SBS, 2=OU, 3=Synthetic 3D
-    private int synth3dLevel = 1; // 1=Weak, 2=Medium, 3=Strong
+    private int stereoMode = 3; // 0=2D, 1=SBS, 2=OU, 3=Synthetic 3D
+    private int synth3dLevel = 3; // 1=Weak, 2=Medium, 3=Strong
     private boolean isHudVisible = true;
     // Intro curtain: freeze the first video frame behind two parting panels
     // while the AI depth model loads. Matches kCurtainDurationMs in native.
@@ -126,7 +126,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     // Depth-map capture cap chosen in the 3D settings card (20 / 30 maps/s).
     // 30 is the default on entering VR: the higher map rate is what keeps the
     // parallax in step with a panning subject. The user can still pick 20.
-    private int depthRateCap = ZipDepthSource.EXPERIMENTAL_MAPS_PER_SECOND;
+    private int depthRateCap = ZipDepthSource.DEFAULT_MAPS_PER_SECOND;
     // P2 edge enhancement preset: 0=Off(soft), 1=Balanced(Cubic without step snapping), 2=Strong(Cubic+gentle edge snap).
     private int aiEdgeEnhanceIdx = 1;
     private static final float[] AI_EDGE_SHARP_VALUES = {0.0f, 0.0f, 0.25f};
@@ -168,7 +168,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private boolean fixedDanmakuEnabled = true; // true=show top/bottom fixed, false=scroll only
     private int danmakuSizeIdx = 1;     // 0=75%, 1=100%, 2=125%, 3=150%
     private int subtitleSizeIdx = 1;    // 0=75%, 1=100%, 2=125%, 3=150%
-    private int subProtIdx = 2;         // 0=Off, 1=10%, 2=16%, 3=22%, 4=28%
+    private int subProtIdx = 0;         // 0=Off, 1=10%, 2=16%, 3=22%, 4=28%
     private static final float[] CURVE_VALUES = {0.0f, 0.40f, 0.70f, 1.00f};
     private static final float[] DANMAKU_DEPTH_FACTORS = {0.99f, 0.88f, 0.76f, 0.64f};
     private static final float[] SIZE_SCALES = {0.75f, 1.0f, 1.25f, 1.50f};
@@ -311,19 +311,19 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             }
             screenShiftRight = sp.getInt("shift_right_cm", 0) / 100f;
             screenShiftUp = sp.getInt("shift_up_cm", 0) / 100f;
-            introCurtain = sp.getBoolean("intro_curtain", true);
+            introCurtain = sp.getBoolean("intro_curtain", false);
             stereoArrangement = clampi(sp.getInt("stereo_arrangement", 0), 0, 1);
             int projection = clampi(sp.getInt("projection_idx", 0), 0, 4);
             projectionMode = projection == 2 ? 2 + stereoArrangement
                     : projection == 4 ? 5 + stereoArrangement : projection == 3 ? 4 : projection;
             screenPitchPresetIdx = clampi(sp.getInt("pitch_idx", 0), 0, 4);
             screenPitchOffset = PITCH_PRESETS_RAD[screenPitchPresetIdx];
-            depthRateCap = sp.getInt("depth_rate", 30) == 20 ? 20 : 30;
+            depthRateCap = ZipDepthSource.normalizeRate(sp.getInt("depth_rate", ZipDepthSource.DEFAULT_MAPS_PER_SECOND));
             danmakuEnabled = sp.getBoolean("danmaku_enabled", true);
             subtitleEnabled = sp.getBoolean("subtitle_enabled", true);
             defaultPassthrough = sp.getBoolean("default_passthrough", true);
             passthrough = defaultPassthrough;
-            VrState.aiDepthEnabled = sp.getBoolean("ai_depth_enabled", false);
+            VrState.aiDepthEnabled = sp.getBoolean("ai_depth_enabled", true);
             VrState.showDepthMap = sp.getBoolean("show_depth_map", false);
             VrState.vrAutoEnter = sp.getBoolean("auto_enter_vr", true);
             screenCurveIdx = clampi(sp.getInt("screen_curve_idx", 1), 0, 3);
@@ -334,11 +334,11 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             fixedDanmakuEnabled = sp.getBoolean("fixed_danmaku_enabled", true);
             danmakuSizeIdx = clampi(sp.getInt("danmaku_size_idx", 1), 0, 3);
             subtitleSizeIdx = clampi(sp.getInt("subtitle_size_idx", 1), 0, 3);
-            subProtIdx = clampi(sp.getInt("sub_prot_idx", 2), 0, 4);
+            subProtIdx = clampi(sp.getInt("sub_prot_idx", 0), 0, 4);
             aiEdgeEnhanceIdx = clampi(sp.getInt("ai_edge_enhance_idx", 1), 0, 2);
             sbsUncompressed = sp.getBoolean("sbs_uncompressed", false);
-            stereoMode = clampi(sp.getInt("stereo_mode", 0), 0, 3);
-            synth3dLevel = clampi(sp.getInt("synth_3d_level", 1), 1, 3);
+            stereoMode = clampi(sp.getInt("stereo_mode", 3), 0, 3);
+            synth3dLevel = clampi(sp.getInt("synth_3d_level", 3), 1, 3);
             if (is3dVideoActive() && danmakuSpanIdx == 3) {
                 danmakuSpanIdx = 0;
                 sp.edit().putInt("danmaku_span_idx", 0).apply();
@@ -1886,7 +1886,10 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                     }
                 }
                 String p = MpvBridge.getProp(handle, "pause");
-                if (curtainUntilMs != 0L && now < curtainUntilMs) {
+                if (!liveSession && "yes".equalsIgnoreCase(MpvBridge.getProp(handle, "eof-reached"))) {
+                    isPaused = true;
+                    resumeGuardUntil = 0L;
+                } else if (curtainUntilMs != 0L && now < curtainUntilMs) {
                     // Intro curtain: intentionally frozen first frame. Show the user's
                     // intended post-curtain pause state and do not unfreeze early.
                     isPaused = userExplicitlyPaused;
@@ -2235,17 +2238,14 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         updateSettingsPanel();
     }
 
-    /** Settings-card cap for depth-map captures: 20 (stable) or 30 (experimental). */
     public void setDepthRateCapFromSettings(int mapsPerSecond) {
-        int cap = mapsPerSecond >= ZipDepthSource.EXPERIMENTAL_MAPS_PER_SECOND
-                ? ZipDepthSource.EXPERIMENTAL_MAPS_PER_SECOND
-                : ZipDepthSource.DEFAULT_MAPS_PER_SECOND;
+        int cap = ZipDepthSource.normalizeRate(mapsPerSecond);
         depthRateCap = cap;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("depth_rate", cap).apply();
         if (zipDepthSource != null) {
             zipDepthSource.setTargetMapsPerSecond(cap);
         }
-        showVrOsd(cap == 30 ? "深度帧率上限: 30 张/秒 (实验)" : "深度帧率上限: 20 张/秒");
+        showVrOsd("深度帧率上限: " + cap + " 张/秒");
         updateHud();
         updateSettingsPanel();
         Log.i(TAG, "depth rate cap=" + cap);
@@ -2707,6 +2707,22 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 updateHud();
                 showVrOsd(isPaused ? "⏸ 暂停" : "▶ 播放");
                 Log.i(TAG, "Toggled post-curtain pause state, userExplicit=" + userExplicitlyPaused);
+                return;
+            }
+            if ("yes".equalsIgnoreCase(MpvBridge.getProp(handle, "eof-reached"))
+                    && !isLivePlayback()) {
+                if (pendingQualityResumePos > 0.5) clearPendingQualityResume(handle);
+                if (MpvBridge.command(handle, "seek 0 absolute+exact") < 0
+                        || MpvBridge.setProp(handle, "pause", "no") < 0) {
+                    showVrOsd("无法重新播放");
+                    return;
+                }
+                positionSec = 0.0;
+                isPaused = false;
+                userExplicitlyPaused = false;
+                resumeGuardUntil = SystemClock.uptimeMillis() + 3000L;
+                updateHud();
+                showVrOsd("从头播放");
                 return;
             }
             MpvBridge.command(handle, "cycle pause");
