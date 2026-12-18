@@ -157,13 +157,15 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private final Path osdPillPath = new Path();
     private String lastRenderedOsdText = "";
     private boolean isCtrlCornerResizing = false;
+    private boolean cornerTapPending;
     private float ctrlResizeAnchorYaw = 0.0f;
     private float ctrlResizeAnchorPitch = 0.0f;
     private float ctrlResizeAnchorFov = DEFAULT_FOV;
     private long lastAttachAttemptTime = 0L;
     private float screenPitchOffset = 0.0f; // in radians, [-0.65f, 1.35f]
-    private int screenPitchPresetIdx = 0;   // 0=0, 1=15, 2=30, 3=45, 4=65 deg
-    private static final float[] PITCH_PRESETS_RAD = {0.0f, 0.2618f, 0.5236f, 0.7854f, 1.1345f};
+    private int screenPitchPresetIdx = 0;
+    // Preserve stored preset indices when adding downward angles.
+    static final int[] PITCH_DEGREES = {0, 15, 30, 45, 65, -5, -10, -15, -30};
     private int danmakuDensityIdx = 2;  // 0=25%, 1=50%, 2=75%, 3=100%
     private boolean fixedDanmakuEnabled = true; // true=show top/bottom fixed, false=scroll only
     private int danmakuSizeIdx = 1;     // 0=75%, 1=100%, 2=125%, 3=150%
@@ -240,7 +242,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         UP("shift_up_cm", -200, 200, 0, 10, 1),
         SCALE("control_scale_pct", 70, 140, 100, 10, 5),
         DISTANCE("control_distance_cm", 90, 220, 140, 20, 5),
-        PITCH("control_pitch_deg", -30, 15, -10, 5, 1);
+        PITCH("control_pitch_deg", -30, 15, -10, 5, 1),
+        SETTINGS_SCALE("settings_scale_pct", 70, 180, 100, 10, 5);
 
         final String key;
         final int min, max, initial, coarse, fine;
@@ -347,8 +350,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             int projection = clampi(sp.getInt("projection_idx", 0), 0, 4);
             projectionMode = projection == 2 ? 2 + stereoArrangement
                     : projection == 4 ? 5 + stereoArrangement : projection == 3 ? 4 : projection;
-            screenPitchPresetIdx = clampi(sp.getInt("pitch_idx", 0), 0, 4);
-            screenPitchOffset = PITCH_PRESETS_RAD[screenPitchPresetIdx];
+            screenPitchPresetIdx = clampi(sp.getInt("pitch_idx", 0), 0, PITCH_DEGREES.length - 1);
+            screenPitchOffset = (float) Math.toRadians(PITCH_DEGREES[screenPitchPresetIdx]);
             depthRateCap = ZipDepthSource.normalizeRate(sp.getInt("depth_rate", ZipDepthSource.DEFAULT_MAPS_PER_SECOND));
             danmakuEnabled = sp.getBoolean("danmaku_enabled", true);
             subtitleEnabled = sp.getBoolean("subtitle_enabled", true);
@@ -572,8 +575,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
 
             touchActive = TouchInput.attach(xr.getNativeHandle());
 
-            xr.start();
             xr.recenter();
+            xr.start();
 
             if (danmakuEngine != null) {
                 try { danmakuEngine.stop(); } catch (Throwable ignored) {}
@@ -1431,11 +1434,12 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     }
 
     public void setScreenPitchPresetIdx(int idx) {
-        screenPitchPresetIdx = clampi(idx, 0, 4);
-        screenPitchOffset = PITCH_PRESETS_RAD[screenPitchPresetIdx];
+        screenPitchPresetIdx = clampi(idx, 0, PITCH_DEGREES.length - 1);
+        screenPitchOffset = (float) Math.toRadians(PITCH_DEGREES[screenPitchPresetIdx]);
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("pitch_idx", screenPitchPresetIdx).apply();
         applyScreenParams();
-        String[] names = {"平视 (0°)", "微仰 (15°)", "舒服 (30°)", "半躺 (45°)", "卧姿 (65°)"};
+        String[] names = {"平视 (0°)", "微仰 (15°)", "舒服 (30°)", "半躺 (45°)", "卧姿 (65°)",
+                "下俯 (-5°)", "下俯 (-10°)", "下俯 (-15°)", "下俯 (-30°)"};
         showVrOsd("画面俯仰: " + names[screenPitchPresetIdx]);
         updateHud();
     }
@@ -1953,6 +1957,16 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         }
     }
 
+    private void hideControls() {
+        isHudVisible = false;
+        settingsOpen = false;
+        hideResizeOsd();
+        if (xr != null) {
+            xr.setSettingsVisible(false);
+            xr.setHudVisible(false);
+        }
+    }
+
     public void toggleHudVisibility() {
         isHudVisible = !isHudVisible;
         if (!isHudVisible) {
@@ -2318,7 +2332,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         xr.setScreenParams(screenDist, fov, dmParam, screenPitchOffset, curve,
                 adjustments[Adjustment.RIGHT.ordinal()] / 100f, adjustments[Adjustment.UP.ordinal()] / 100f,
                 adjustments[Adjustment.SCALE.ordinal()] / 100f, adjustments[Adjustment.DISTANCE.ordinal()] / 100f,
-                (float) Math.toRadians(adjustments[Adjustment.PITCH.ordinal()]));
+                (float) Math.toRadians(adjustments[Adjustment.PITCH.ordinal()]),
+                adjustments[Adjustment.SETTINGS_SCALE.ordinal()] / 100f);
         xr.setScreenOffset(screenPitchOffset, screenYawOffset);
         AiDepthNative.syncBaseScreenState(screenFov, screenDist);
         if (danmakuEngine != null) {
@@ -3263,12 +3278,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 lastHudActionTime = now;
                 xr.setHudVisible(true);
                 updateHud();
-            } else if (tapHit == 1) {
-                isHudVisible = false;
-                settingsOpen = false;
-                hideResizeOsd();
-                xr.setSettingsVisible(false);
-                xr.setHudVisible(false);
+            } else {
+                hideControls();
             }
         }
 
@@ -3370,6 +3381,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             lastInteractionAt = now;
             if (isHudVisible && pointerHitType == 4) {
                 isCtrlCornerResizing = true;
+                cornerTapPending = true;
                 AiDepthNative.setCornerResizing(true);
                 ctrlResizeAnchorYaw = touchState[12];
                 ctrlResizeAnchorPitch = touchState[13];
@@ -3394,14 +3406,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                     }
                 } else if (pointerHitType == 2) {
                     handleHudClick(pointerX, pointerY);
-                } else if (pointerHitType == 1) {
-                    isHudVisible = false;
-                    settingsOpen = false;
-                    hideResizeOsd();
-                    if (xr != null) {
-                        xr.setSettingsVisible(false);
-                        xr.setHudVisible(false);
-                    }
+                } else {
+                    hideControls();
                 }
             }
         }
@@ -3411,17 +3417,25 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 hudHideTimeoutMs = 7000L;
                 float dYaw = touchState[12] - ctrlResizeAnchorYaw;
                 float dPitch = touchState[13] - ctrlResizeAnchorPitch;
-                float diagDelta = (-dYaw - dPitch) * 0.75f;
-                screenFov = clamp(ctrlResizeAnchorFov * (float) Math.exp(diagDelta * 1.8f), MIN_FOV, MAX_FOV);
-                pushScreenParams(false);
-                if (now - lastSizeOsdAt > 280) {
-                    lastSizeOsdAt = now;
-                    showResizeOsd("屏幕大小: " + Math.round(Math.toDegrees(screenFov)) + "°");
+                if (Math.abs(dYaw) > 0.014f || Math.abs(dPitch) > 0.014f) cornerTapPending = false;
+                if (!cornerTapPending) {
+                    float diagDelta = (-dYaw - dPitch) * 0.75f;
+                    screenFov = clamp(ctrlResizeAnchorFov * (float) Math.exp(diagDelta * 1.8f), MIN_FOV, MAX_FOV);
+                    pushScreenParams(false);
+                    if (now - lastSizeOsdAt > 280) {
+                        lastSizeOsdAt = now;
+                        showResizeOsd("屏幕大小: " + Math.round(Math.toDegrees(screenFov)) + "°");
+                    }
                 }
             } else {
                 isCtrlCornerResizing = false;
                 AiDepthNative.setCornerResizing(false);
-                saveScreenPrefs();
+                if (cornerTapPending) {
+                    cornerTapPending = false;
+                    hideControls();
+                } else {
+                    saveScreenPrefs();
+                }
             }
         }
 
@@ -3451,6 +3465,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         if (gripPressed) {
             if (isHudVisible && pointerHitType == 4) {
                 isCtrlCornerResizing = true;
+                cornerTapPending = false;
                 AiDepthNative.setCornerResizing(true);
                 ctrlResizeAnchorYaw = rayYaw;
                 ctrlResizeAnchorPitch = rayPitch;

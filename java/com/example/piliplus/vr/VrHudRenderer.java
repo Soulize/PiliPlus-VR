@@ -116,6 +116,9 @@ public final class VrHudRenderer {
     private static final float TAB1_STEP = 56f;
     private static final float TAB2_Y0 = 132f;
     private static final float TAB2_STEP = 88f;
+    private static final float CONTROL_Y0 = 122f;
+    private static final float CONTROL_STEP = 80f;
+    private static final int[] PITCH_ORDER = {8, 7, 6, 5, 0, 1, 2, 3, 4};
     private static final float TAB3_Y0 = 100f;
     private static final float TAB3_STEP = 48f;
 
@@ -764,9 +767,14 @@ public final class VrHudRenderer {
                             new String[]{"\u5e73\u9762 (0%)", "\u5fae\u66f2 (40%)", "\u6807\u51c6\u66f2\u9762 (70%)", "\u73af\u5e55 (100%)"},
                             screenCurveIdx, 40f, 11.5f);
                 } else if (r == 3) {
-                    drawRowPills(c, cy,
-                            new String[]{"\u5e73\u89c6 (0\u00b0)", "\u5fae\u4ef0 (15\u00b0)", "\u8212\u670d (30\u00b0)", "\u534a\u8eba (45\u00b0)", "\u5367\u59ff (65\u00b0)"},
-                            screenPitchIdx, 40f, 11.5f);
+                    String[] angles = new String[PITCH_ORDER.length];
+                    int selected = -1;
+                    for (int i = 0; i < PITCH_ORDER.length; i++) {
+                        int preset = PITCH_ORDER[i];
+                        angles[i] = VrPlayerActivity.PITCH_DEGREES[preset] + "°";
+                        if (preset == screenPitchIdx) selected = i;
+                    }
+                    drawRowPills(c, cy, angles, selected, 40f, 11.5f);
                 } else if (r == 4) {
                     drawRowPills(c, cy,
                             new String[]{"\u900f\u89c6 (\u9ed8\u8ba4\u5b9e\u666f)", "\u5168\u9ed1 (\u6c89\u6d78\u5f71\u9662)"},
@@ -891,14 +899,15 @@ public final class VrHudRenderer {
                 }
             }
         } else if (settingsTab == 4) {
-            String[] labels = {"大小", "距离", "俯仰"};
+            String[] labels = {"控制栏大小", "距离", "俯仰", "设置面板大小"};
             String[][] buttons = {
                 {"-10%", "-5%", adjustments[2] + "% · 复位", "+5%", "+10%"},
                 {"-20 cm", "-5 cm", adjustments[3] + " cm · 复位", "+5 cm", "+20 cm"},
-                {"下 5°", "下 1°", adjustments[4] + "° · 复位", "上 1°", "上 5°"}
+                {"下 5°", "下 1°", adjustments[4] + "° · 复位", "上 1°", "上 5°"},
+                {"-10%", "-5%", adjustments[5] + "% · 复位", "+5%", "+10%"}
             };
             for (int r = 0; r < labels.length; r++) {
-                float cy = TAB2_Y0 + r * TAB2_STEP;
+                float cy = CONTROL_Y0 + r * CONTROL_STEP;
                 drawRowLabel(c, labels[r], SET_INNER_L, cy);
                 drawRowPills(c, cy, buttons[r], -1, 44f, 12f);
             }
@@ -984,8 +993,8 @@ public final class VrHudRenderer {
 
         int currentTab = activity.getSettingsTab();
         if (currentTab == 4) {
-            int row = Math.round((py - TAB2_Y0) / TAB2_STEP);
-            if (row < 0 || row >= 3 || Math.abs(py - (TAB2_Y0 + row * TAB2_STEP)) > 24f) {
+            int row = Math.round((py - CONTROL_Y0) / CONTROL_STEP);
+            if (row < 0 || row >= 4 || Math.abs(py - (CONTROL_Y0 + row * CONTROL_STEP)) > 24f) {
                 return false;
             }
             int button = pickRowPill(px, 5);
@@ -1010,8 +1019,8 @@ public final class VrHudRenderer {
                 idx = pickRowPill(px, 4);
                 if (idx >= 0) { activity.setScreenCurveIdx(idx); return true; }
             } else if (row == 3) {
-                idx = pickRowPill(px, 5);
-                if (idx >= 0) { activity.setScreenPitchPresetIdx(idx); return true; }
+                idx = pickRowPill(px, PITCH_ORDER.length);
+                if (idx >= 0) { activity.setScreenPitchPresetIdx(PITCH_ORDER[idx]); return true; }
             } else if (row == 4) {
                 idx = pickRowPill(px, 2);
                 if (idx >= 0) { activity.setDefaultPassthroughFromSettings(idx == 0); return true; }

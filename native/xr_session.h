@@ -60,6 +60,7 @@ struct ScreenParams
 	float controlScale = 1.0f;
 	float controlDistance = 1.4f;
 	float controlPitch = -0.17453293f;
+	float settingsScale = 1.0f;
 	float shiftRight = 0.0f;     // metres along the recentered horizontal axis
 	float shiftUp = 0.0f;        // metres along world up
 };
@@ -673,6 +674,7 @@ private:
 	XrQuaternionf recenter_orientation_{0.0f, 0.0f, 0.0f, 1.0f};
 	XrVector3f recenter_position_{0.0f, 0.0f, 0.0f};
 	std::atomic<bool> recenter_requested_{false};
+	bool initial_center_ = true;
 	std::atomic<int32_t> sub_image_extent_w_{0};
 	std::atomic<int32_t> sub_image_extent_h_{0};
 	std::atomic<XrTime> latest_predicted_display_time_{0};

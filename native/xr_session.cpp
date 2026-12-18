@@ -125,7 +125,7 @@ XrPosef ControlPose(float yaw, float pitch, const ScreenParams &params,
 	const XrQuaternionf orientation = QuatFromYawPitch(yaw, pitch + params.controlPitch);
 	// The battery/time pill ends at row 630 of the 640-row HUD. Align the
 	// card's top edge with the HUD bottom, keeping both transparent margins.
-	const float down = settings ? (kPanelHeight + kCardHeight) * 0.5f * params.controlScale : 0.0f;
+	const float down = settings ? (kPanelHeight * params.controlScale + kCardHeight * params.settingsScale) * 0.5f : 0.0f;
 	const XrVector3f offset = RotateVector(orientation, XrVector3f{0.0f, -down, -params.controlDistance});
 	return XrPosef{orientation, {origin.x + offset.x, origin.y + offset.y, origin.z + offset.z}};
 }
@@ -1168,7 +1168,7 @@ bool XrVideoSession::UpdateSettingsLayer(XrCompositionLayerQuad &layer, float ya
 	layer.subImage.imageRect.extent = XrExtent2Di{kSettingsWidth, kSettingsHeight};
 	layer.subImage.imageArrayIndex = 0;
 
-	layer.size = XrExtent2Df{kFixedSettingsW * params.controlScale, kCardHeight * params.controlScale};
+	layer.size = XrExtent2Df{kFixedSettingsW * params.settingsScale, kCardHeight * params.settingsScale};
 	layer.pose = ControlPose(yaw, pitch, params, recenter_pos, true);
 	return true;
 }
@@ -2043,8 +2043,8 @@ int XrVideoSession::UpdatePointerRay(int slot, float ox, float oy, float oz, flo
 		const XrPosef card = ControlPose(YawFromQuat(recenter), PitchFromQuat(recenter), params, controlOrigin, true);
 		const auto &settings_ori = card.orientation;
 		const auto &settings_pos = card.position;
-		const float set_w = kFixedSettingsW * params.controlScale;
-		const float set_h = kCardHeight * params.controlScale;
+		const float set_w = kFixedSettingsW * params.settingsScale;
+		const float set_h = kCardHeight * params.settingsScale;
 
 		XrVector3f p_set = RotateByInverse(settings_ori, XrVector3f{ox - settings_pos.x, oy - settings_pos.y, oz - settings_pos.z});
 		XrVector3f d_set = RotateByInverse(settings_ori, XrVector3f{dx, dy, dz});
@@ -2974,6 +2974,7 @@ void XrVideoSession::UpdateHandTracking(XrTime display_time)
 					if(hud_visible_.load() && h_hit[h] == 4)
 					{
 						hand_gesture_mode_ = HandGestureMode::CornerResize;
+						hand_drag_moved_ = false;
 						hand_active_idx_ = h;
 						corner_resizing_.store(true);
 						hand_is_manipulating_.store(true);
@@ -3011,10 +3012,15 @@ void XrVideoSession::UpdateHandTracking(XrTime display_time)
 			{
 				float dYaw = h_yaw[h] - h_anchor_yaw_;
 				float dPitch = h_pitch[h] - h_anchor_pitch_;
-				float diag = (-dYaw - dPitch) * 0.75f;
-				float next_fov = std::clamp(h_anchor_fov_ * std::exp(diag * 1.8f), 0.05f, 3.00f);
-				hand_base_fov_.store(next_fov);
-				applyFovDistLocked(next_fov, hand_screen_dist_.load());
+				if(std::fabs(dYaw) > 0.014f || std::fabs(dPitch) > 0.014f)
+					hand_drag_moved_ = true;
+				if(hand_drag_moved_)
+				{
+					float diag = (-dYaw - dPitch) * 0.75f;
+					float next_fov = std::clamp(h_anchor_fov_ * std::exp(diag * 1.8f), 0.05f, 3.00f);
+					hand_base_fov_.store(next_fov);
+					applyFovDistLocked(next_fov, hand_screen_dist_.load());
+				}
 			}
 			else if(hand_gesture_mode_ == HandGestureMode::SingleDrag)
 			{
@@ -3044,7 +3050,10 @@ void XrVideoSession::UpdateHandTracking(XrTime display_time)
 		{
 			if(hand_gesture_mode_ == HandGestureMode::CornerResize)
 			{
-				local_save_prefs = true;
+				if(hand_drag_moved_)
+					local_save_prefs = true;
+				else if(hud_visible_.load())
+					local_tap_hit = 4;
 			}
 			else if(hand_gesture_mode_ == HandGestureMode::SingleDrag)
 			{
@@ -4513,6 +4522,31 @@ void XrVideoSession::RenderFrame()
 		UpdateHandTracking(frame_state.predictedDisplayTime);
 	}
 
+	if(recenter_requested_.load())
+	{
+		XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+		if(XR_SUCCEEDED(xrLocateSpace(view_space_, app_space_, frame_state.predictedDisplayTime, &loc)))
+		{
+			std::lock_guard<std::mutex> lock(params_mutex_);
+			if((loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)
+					&& (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT))
+			{
+				recenter_position_ = loc.pose.position;
+				float yaw = YawFromQuat(loc.pose.orientation);
+				// Start level with the configured pitch. Manual recenter follows the gaze.
+				const float pitch = initial_center_ ? 0.0f : PitchFromQuat(loc.pose.orientation);
+				recenter_orientation_ = QuatFromYawPitch(yaw, pitch);
+				if(!initial_center_)
+				{
+					g_screen_pitch_offset.store(0.0f);
+					g_screen_yaw_offset.store(0.0f);
+				}
+				initial_center_ = false;
+				recenter_requested_.store(false);
+			}
+		}
+	}
+
 	// ONE snapshot for every composition layer in this frame.
 	const float frame_screen_yaw = g_screen_yaw_offset.load();
 	const float frame_screen_pitch = g_screen_pitch_offset.load();
@@ -4617,28 +4651,6 @@ void XrVideoSession::RenderFrame()
 		// azimute sai direto dela.
 		Spatializer::Instance().SetGeometry(std::atan2(local.x, -local.z),
 				params.centralAngle * 0.5f);
-	}
-
-	if(recenter_requested_.load())
-	{
-		XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-		if(XR_SUCCEEDED(xrLocateSpace(view_space_, app_space_, frame_state.predictedDisplayTime, &loc)))
-		{
-			std::lock_guard<std::mutex> lock(params_mutex_);
-			if(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)
-			{
-				float yaw = YawFromQuat(loc.pose.orientation);
-				float pitch = PitchFromQuat(loc.pose.orientation);
-				recenter_orientation_ = QuatFromYawPitch(yaw, pitch);
-				g_screen_pitch_offset.store(0.0f);
-				g_screen_yaw_offset.store(0.0f);
-				recenter_requested_.store(false);
-			}
-			if(loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)
-			{
-				recenter_position_ = loc.pose.position;
-			}
-		}
 	}
 
 	std::vector<const XrCompositionLayerBaseHeader *> layers;

@@ -35,10 +35,10 @@ public final class XrBridge {
     private native long nativeRecommendedResolution(long ptr);
 
     public void setScreenParams(float radius, float angle, float yaw, float height, float curvature, float shiftRight, float shiftUp,
-            float controlScale, float controlDistance, float controlPitch) { nativeSetScreenParams(handle, radius, angle, yaw, height, curvature, shiftRight, shiftUp,
-            controlScale, controlDistance, controlPitch); }
+            float controlScale, float controlDistance, float controlPitch, float settingsScale) { nativeSetScreenParams(handle, radius, angle, yaw, height, curvature, shiftRight, shiftUp,
+            controlScale, controlDistance, controlPitch, settingsScale); }
     private native void nativeSetScreenParams(long ptr, float radius, float angle, float yaw, float height, float curvature, float shiftRight, float shiftUp,
-            float controlScale, float controlDistance, float controlPitch);
+            float controlScale, float controlDistance, float controlPitch, float settingsScale);
     public void setAspectRatio(float aspect) { nativeSetAspectRatio(handle, aspect); }
     private native void nativeSetAspectRatio(long ptr, float aspect);
     public void setSubImageExtent(int w, int h) { nativeSetSubImageExtent(handle, w, h); }

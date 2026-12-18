@@ -79,6 +79,7 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
             "launch_mode" -> return selectLauncher(value as Int)
             "control_scale_pct" -> edit.putInt(key, (value as Int).coerceIn(70, 140))
             "control_distance_cm" -> edit.putInt(key, (value as Int).coerceIn(90, 220))
+            "settings_scale_pct" -> edit.putInt(key, (value as Int).coerceIn(70, 180))
             "control_pitch_deg" -> edit.putInt(key, (value as Int).coerceIn(-30, 15))
             "shift_right_cm", "shift_up_cm" -> edit.putInt(key, (value as Int).coerceIn(-200, 200))
             "auto_enter_vr" -> return VrState.setAutoEnter(activity, value as Boolean)
