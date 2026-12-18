@@ -235,6 +235,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     private static final float DEFAULT_DIST = 2.5f;     // metres
     private float screenFov = DEFAULT_FOV;
     private float screenDist = DEFAULT_DIST;
+    private float screenShiftRight, screenShiftUp;
     private boolean sizeStickEngaged = false;
     private boolean distStickEngaged = false;
     private long lastTouchAtMs = 0;
@@ -308,6 +309,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 screenFov = clamp(sp.getFloat("screen_fov", DEFAULT_FOV), MIN_FOV, MAX_FOV);
                 screenDist = clamp(sp.getFloat("screen_dist", DEFAULT_DIST), MIN_DIST, MAX_DIST);
             }
+            screenShiftRight = sp.getInt("shift_right_cm", 0) / 100f;
+            screenShiftUp = sp.getInt("shift_up_cm", 0) / 100f;
             introCurtain = sp.getBoolean("intro_curtain", true);
             stereoArrangement = clampi(sp.getInt("stereo_arrangement", 0), 0, 1);
             int projection = clampi(sp.getInt("projection_idx", 0), 0, 4);
@@ -2281,7 +2284,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         xr.setLayerShape(cIdx == 0 ? 1 : 0);
         float curve = (cIdx == 0) ? 0.05f : CURVE_VALUES[cIdx];
         float dmParam = 1000.0f + (sIdx * 100f) + (danmakuVOut ? 10f : 0f) + dIdx;
-        xr.setScreenParams(screenDist, fov, dmParam, screenPitchOffset, curve);
+        xr.setScreenParams(screenDist, fov, dmParam, screenPitchOffset, curve,
+                screenShiftRight, screenShiftUp);
         xr.setScreenOffset(screenPitchOffset, screenYawOffset);
         AiDepthNative.syncBaseScreenState(screenFov, screenDist);
         if (danmakuEngine != null) {

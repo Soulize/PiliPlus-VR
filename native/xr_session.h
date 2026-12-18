@@ -57,6 +57,8 @@ struct ScreenParams
 	// Quanto a tela curva, de 0 (plana) a 1 (olho no centro do cilindro).
 	// O padrao e sutil: a curvatura maxima abraca demais quem assiste.
 	float curvature = 0.35f;
+	float shiftRight = 0.0f;     // metres along the recentered horizontal axis
+	float shiftUp = 0.0f;        // metres along world up
 };
 
 // Filtro que o compositor aplica na camada de video.
@@ -377,7 +379,7 @@ public:
 	{
 		std::lock_guard<std::mutex> lock(params_mutex_);
 		if (outRecenterOri) *outRecenterOri = recenter_orientation_;
-		if (outRecenterPos) *outRecenterPos = recenter_position_;
+		if (outRecenterPos) *outRecenterPos = ScreenOriginLocked();
 		if (outDistance) *outDistance = params_.radius;
 		if (outCentralAngle) *outCentralAngle = params_.centralAngle;
 		if (outAspectRatio) *outAspectRatio = params_.aspectRatio;
@@ -661,6 +663,7 @@ private:
 	uint32_t view_count_ = 0;
 	std::vector<XrView> views_;
 
+	XrVector3f ScreenOriginLocked() const;
 	std::mutex params_mutex_;
 	ScreenParams params_;
 	QualityParams quality_;

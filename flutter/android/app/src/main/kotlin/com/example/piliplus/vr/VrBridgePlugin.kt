@@ -2,6 +2,8 @@ package com.example.piliplus.vr
 
 import android.app.Activity
 import android.content.Intent
+import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.os.Build
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -30,9 +32,34 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
         activity.getSharedPreferences("pili_vr", Activity.MODE_PRIVATE)
     }
 
+    private fun launcher(name: String) =
+        ComponentName(activity, "com.example.piliplus.$name")
+
+    private fun selectLauncher(phone: Boolean) {
+        val manager = activity.packageManager
+        val tabletEntry = launcher("TabletLauncher")
+        val phoneEntry = launcher("PhoneLauncher")
+        val enable = if (phone) phoneEntry else tabletEntry
+        val disable = if (phone) tabletEntry else phoneEntry
+        val flags = PackageManager.DONT_KILL_APP
+        val on = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        val off = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        if (Build.VERSION.SDK_INT >= 33) {
+            manager.setComponentEnabledSettings(listOf(
+                PackageManager.ComponentEnabledSetting(enable, on, flags),
+                PackageManager.ComponentEnabledSetting(disable, off, flags)
+            ))
+        } else {
+            manager.setComponentEnabledSetting(enable, on, flags)
+            manager.setComponentEnabledSetting(disable, off, flags)
+        }
+    }
+
     private fun readSettings(): Map<String, Any?> {
         val values = mutableMapOf<String, Any?>()
         values.putAll(settings.all)
+        values["launch_mode"] = if (activity.packageManager.getComponentEnabledSetting(
+            launcher("PhoneLauncher")) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) 1 else 0
         if (!settings.contains("limit_4k")) {
             values["limit_4k"] = java.io.File(activity.filesDir, "vr_limit_4k").exists() ||
                 (VrState.readHiveBool(activity, "vrLimit4k")
@@ -45,6 +72,8 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
     private fun saveSetting(key: String, value: Any) {
         val edit = settings.edit()
         when (key) {
+            "launch_mode" -> return selectLauncher(value == 1)
+            "shift_right_cm", "shift_up_cm" -> edit.putInt(key, (value as Int).coerceIn(-200, 200))
             "auto_enter_vr" -> return VrState.setAutoEnter(activity, value as Boolean)
             "intro_curtain", "limit_4k", "default_passthrough", "danmaku_enabled",
             "subtitle_enabled", "fixed_danmaku_enabled", "danmaku_vout", "sbs_uncompressed",

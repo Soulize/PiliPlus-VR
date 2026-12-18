@@ -2075,7 +2075,7 @@ int XrVideoSession::UpdatePointerRay(int slot, float ox, float oy, float oz, flo
 		std::lock_guard<std::mutex> lock(params_mutex_);
 		params = params_;
 		recenter = recenter_orientation_;
-		recenter_pos = recenter_position_;
+		recenter_pos = ScreenOriginLocked();
 	}
 
 	const float total_yaw = YawFromQuat(recenter) + params.yawOffset + g_screen_yaw_offset.load();
@@ -3238,7 +3238,7 @@ bool XrVideoSession::UpdateCornerLayer(XrCompositionLayerQuad &layer)
 		std::lock_guard<std::mutex> lock(params_mutex_);
 		params = params_;
 		recenter = recenter_orientation_;
-		recenter_pos = recenter_position_;
+		recenter_pos = ScreenOriginLocked();
 	}
 
 	const float total_yaw = YawFromQuat(recenter) + params.yawOffset + g_screen_yaw_offset.load();
@@ -3836,6 +3836,21 @@ jobject XrVideoSession::CreateVideoSurface(JNIEnv *env, int32_t width, int32_t h
 			(int)surface_swapchain_create_supported_);
 	// Java owns the Surface. Only mpv's wid needs a separate global reference.
 	return surface;
+}
+
+// All layers and hit tests use the same translated origin under params_mutex_.
+// Keep spherical projections centred on the viewer.
+XrVector3f XrVideoSession::ScreenOriginLocked() const
+{
+	XrVector3f origin = recenter_position_;
+	if(projection_mode_.load() == 0)
+	{
+		const float yaw = YawFromQuat(recenter_orientation_);
+		origin.x += params_.shiftRight * std::cos(yaw);
+		origin.z -= params_.shiftRight * std::sin(yaw);
+		origin.y += params_.shiftUp;
+	}
+	return origin;
 }
 
 void XrVideoSession::SetScreenParams(const ScreenParams &params)
@@ -4636,18 +4651,20 @@ void XrVideoSession::RenderFrame()
 	{
 		ScreenParams params;
 		XrQuaternionf recenter;
+		XrVector3f origin;
 		{
 			std::lock_guard<std::mutex> lock(params_mutex_);
 			params = params_;
 			recenter = recenter_orientation_;
+			origin = ScreenOriginLocked();
 		}
-		const float screen_yaw = YawFromQuat(recenter) + params.yawOffset;
+		const float screen_yaw = YawFromQuat(recenter) + params.yawOffset + frame_screen_yaw;
 		const float screen_pitch = PitchFromQuat(recenter) + frame_screen_pitch;
 		const float cos_sp = std::cos(screen_pitch);
 		const XrVector3f center{
-			-std::sin(screen_yaw) * cos_sp * params.radius,
-			params.heightOffset + std::sin(screen_pitch) * params.radius,
-			-std::cos(screen_yaw) * cos_sp * params.radius};
+			origin.x - std::sin(screen_yaw) * cos_sp * params.radius,
+			origin.y + params.heightOffset + std::sin(screen_pitch) * params.radius,
+			origin.z - std::cos(screen_yaw) * cos_sp * params.radius};
 
 		// A cabeca fica entre os dois olhos; usar so o esquerdo deslocaria o
 		// palco alguns centimetros para o lado, o suficiente para a imagem nao
@@ -4747,7 +4764,7 @@ void XrVideoSession::RenderFrame()
 			params = params_;
 			quality = quality_;
 			recenter = recenter_orientation_;
-			recenter_pos = recenter_position_;
+			recenter_pos = ScreenOriginLocked();
 		}
 
 		// Os quatro primeiros degraus sao do compositor no caminho direto, e do
@@ -5194,7 +5211,7 @@ void XrVideoSession::RenderFrame()
 			std::lock_guard<std::mutex> lock(params_mutex_);
 			params = params_;
 			recenter = recenter_orientation_;
-			set_recenter_pos = recenter_position_;
+			set_recenter_pos = ScreenOriginLocked();
 		}
 		float total_yaw = YawFromQuat(recenter) + params.yawOffset + frame_screen_yaw;
 		float total_pitch = PitchFromQuat(recenter) + frame_screen_pitch;
@@ -5224,7 +5241,7 @@ void XrVideoSession::RenderFrame()
 			std::lock_guard<std::mutex> lock(params_mutex_);
 			params = params_;
 			recenter = recenter_orientation_;
-			hud_recenter_pos = recenter_position_;
+			hud_recenter_pos = ScreenOriginLocked();
 		}
 		float total_yaw = YawFromQuat(recenter) + params.yawOffset + frame_screen_yaw;
 		float total_pitch = PitchFromQuat(recenter) + frame_screen_pitch;
@@ -5260,7 +5277,7 @@ void XrVideoSession::RenderFrame()
 			std::lock_guard<std::mutex> lock(params_mutex_);
 			params = params_;
 			recenter = recenter_orientation_;
-			osd_recenter_pos = recenter_position_;
+			osd_recenter_pos = ScreenOriginLocked();
 		}
 		float total_yaw = YawFromQuat(recenter) + params.yawOffset + frame_screen_yaw;
 		float total_pitch = PitchFromQuat(recenter) + frame_screen_pitch;
@@ -5286,7 +5303,7 @@ void XrVideoSession::RenderFrame()
 			std::lock_guard<std::mutex> lock(params_mutex_);
 			params = params_;
 			recenter = recenter_orientation_;
-			res_recenter_pos = recenter_position_;
+			res_recenter_pos = ScreenOriginLocked();
 		}
 		float total_yaw = YawFromQuat(recenter) + params.yawOffset + frame_screen_yaw;
 		float total_pitch = PitchFromQuat(recenter) + frame_screen_pitch;
@@ -5330,7 +5347,7 @@ void XrVideoSession::RenderFrame()
 			std::lock_guard<std::mutex> lock(params_mutex_);
 			params = params_;
 			recenter = recenter_orientation_;
-			dm_recenter_pos = recenter_position_;
+			dm_recenter_pos = ScreenOriginLocked();
 		}
 		float total_yaw = YawFromQuat(recenter) + params.yawOffset + frame_screen_yaw;
 		float total_pitch = PitchFromQuat(recenter) + frame_screen_pitch;

@@ -81,7 +81,7 @@ JNIEXPORT void JNICALL JNI_FCN(nativeStop)(JNIEnv *, jobject, jlong ptr)
 
 JNIEXPORT void JNICALL JNI_FCN(nativeSetScreenParams)(JNIEnv *, jobject, jlong ptr,
 		jfloat radius, jfloat centralAngle, jfloat yawOffset, jfloat heightOffset,
-		jfloat curvature)
+		jfloat curvature, jfloat shiftRight, jfloat shiftUp)
 {
 	if(!ptr)
 		return;
@@ -89,6 +89,8 @@ JNIEXPORT void JNICALL JNI_FCN(nativeSetScreenParams)(JNIEnv *, jobject, jlong p
 	params.radius = radius;
 	params.centralAngle = centralAngle;
 	params.curvature = curvature;
+	params.shiftRight = shiftRight;
+	params.shiftUp = shiftUp;
 	params.yawOffset = yawOffset;
 	params.heightOffset = heightOffset;
 	Handle(ptr)->SetScreenParams(params);

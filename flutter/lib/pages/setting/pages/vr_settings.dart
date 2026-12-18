@@ -89,6 +89,43 @@ class _VrSettingsPageState extends State<VrSettingsPage> {
     );
   }
 
+  Widget translation(String key, String title, String negative, String positive) {
+    final cm = (values[key] as int? ?? 0).clamp(-200, 200).toInt();
+    final label = cm == 0 ? '居中' : '${cm < 0 ? negative : positive} ${cm.abs()} 厘米';
+    return ListTile(
+      title: Text(title),
+      trailing: IconButton(
+        tooltip: '恢复居中',
+        icon: const Icon(Icons.center_focus_strong),
+        onPressed: cm == 0 ? null : () => save(key, 0),
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label),
+          Row(children: [
+            IconButton(
+              tooltip: '${negative}移 1 厘米',
+              onPressed: cm <= -200 ? null : () => save(key, cm - 1),
+              icon: Icon(key == 'shift_right_cm' ? Icons.arrow_back : Icons.arrow_downward),
+            ),
+            Expanded(child: Slider(
+              min: -200, max: 200, divisions: 400, value: cm.toDouble(),
+              label: label,
+              onChanged: (v) => setState(() => values[key] = v.round()),
+              onChangeEnd: (v) => save(key, v.round()),
+            )),
+            IconButton(
+              tooltip: '${positive}移 1 厘米',
+              onPressed: cm >= 200 ? null : () => save(key, cm + 1),
+              icon: Icon(key == 'shift_right_cm' ? Icons.arrow_forward : Icons.arrow_upward),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+
   Widget slider(String key, String title, double fallback, double min, double max) {
     final value = ((values[key] as num?)?.toDouble() ?? fallback).clamp(min, max).toDouble();
     final label = key == 'screen_fov'
@@ -122,6 +159,16 @@ class _VrSettingsPageState extends State<VrSettingsPage> {
                 : ListView(
                     padding: const EdgeInsets.only(bottom: 32),
                     children: [
+                      section('2D 启动窗口'),
+                      choice('launch_mode', '启动布局', [
+                        '平板横屏 · 1280 × 800 dp（16:10）',
+                        '手机竖屏 · 450 × 800 dp（9:16）',
+                      ], 0),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 16),
+                        child: Text('关闭当前窗口后，从应用库重新启动生效。'),
+                      ),
+                      const Divider(),
                       section('沉浸播放'),
                       toggle('auto_enter_vr', '自动进入 VR', true),
                       toggle('intro_curtain', '开场拉幕动画', true, '关闭后直接播放，跳过首帧停顿'),
@@ -135,6 +182,8 @@ class _VrSettingsPageState extends State<VrSettingsPage> {
                       section('巨幕'),
                       slider('screen_fov', '画面大小', 0.7, 0.05, 3.0),
                       slider('screen_dist', '观看距离', 2.5, 0.2, 25.0),
+                      translation('shift_right_cm', '水平平移', '左', '右'),
+                      translation('shift_up_cm', '垂直平移', '下', '上'),
                       choice('screen_curve_idx', '屏幕曲率', ['平面', '微曲 40%', '标准 70%', '环幕 100%'], 1),
                       choice('pitch_idx', '画面仰角', ['平视 0°', '微仰 15°', '仰视 30°', '半躺 45°', '卧姿 65°'], 0),
                       const Divider(),

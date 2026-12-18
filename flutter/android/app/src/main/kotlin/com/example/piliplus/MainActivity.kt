@@ -12,7 +12,9 @@ import com.example.piliplus.vr.VrModeButton
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : AudioServiceActivity() {
+class PhoneActivity : MainActivity()
+
+open class MainActivity : AudioServiceActivity() {
     private var vrBridgePlugin: VrBridgePlugin? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
