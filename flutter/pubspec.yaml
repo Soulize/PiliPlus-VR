@@ -20,7 +20,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # Build number kept in sync with pili_release.json ("pili.code": 5590): Android installs
 # versionCode from here, and a package that reports 1 cannot be installed over an existing
 # 5590 build ("INSTALL_FAILED_VERSION_DOWNGRADE").
-version: 2.2.0+5590
+version: 2.3.0+5590
 
 environment:
   sdk: ">=3.13.0"
