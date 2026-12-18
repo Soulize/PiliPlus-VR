@@ -1331,10 +1331,6 @@ public final class VrDanmakuEngine {
         }
 
         int dIdx = Math.max(0, Math.min(3, densityIdx));
-        if (danmakuSpanIdx == 3) {
-            // Cap surround-track danmaku strictly to 25% density (index 0).
-            dIdx = 0;
-        }
         int maxActive = DENSITY_MAX_ACTIVE[dIdx];
         if (danmakuSpanIdx != 3 && spanX > 1.05f) {
             maxActive = Math.min(MAX_ACTIVE_DANMAKU, Math.round(maxActive * spanX));

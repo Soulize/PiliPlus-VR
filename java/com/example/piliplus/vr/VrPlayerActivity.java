@@ -113,6 +113,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     // once the model is cached, a short reveal is enough.
     private static final long CURTAIN_MS_COLD = 3600L;
     private static final long CURTAIN_MS_CACHED = 1000L;
+    private boolean introCurtain;
     private long curtainDurationMs = CURTAIN_MS_COLD;
     private long curtainUntilMs = 0L;
     private boolean curtainStarted = false;
@@ -307,6 +308,14 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 screenFov = clamp(sp.getFloat("screen_fov", DEFAULT_FOV), MIN_FOV, MAX_FOV);
                 screenDist = clamp(sp.getFloat("screen_dist", DEFAULT_DIST), MIN_DIST, MAX_DIST);
             }
+            introCurtain = sp.getBoolean("intro_curtain", true);
+            stereoArrangement = clampi(sp.getInt("stereo_arrangement", 0), 0, 1);
+            int projection = clampi(sp.getInt("projection_idx", 0), 0, 4);
+            projectionMode = projection == 2 ? 2 + stereoArrangement
+                    : projection == 4 ? 5 + stereoArrangement : projection == 3 ? 4 : projection;
+            screenPitchPresetIdx = clampi(sp.getInt("pitch_idx", 0), 0, 4);
+            screenPitchOffset = PITCH_PRESETS_RAD[screenPitchPresetIdx];
+            depthRateCap = sp.getInt("depth_rate", 30) == 20 ? 20 : 30;
             danmakuEnabled = sp.getBoolean("danmaku_enabled", true);
             subtitleEnabled = sp.getBoolean("subtitle_enabled", true);
             defaultPassthrough = sp.getBoolean("default_passthrough", true);
@@ -466,7 +475,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             directVideo = wantsDirectVideo();
             xr.setRenderPath(directVideo ? 0 : 1, false);
             xr.setProjectionMode(projectionMode);
-            curtainDurationMs = ZipDepthSource.isModelCached(getCacheDir()) ? CURTAIN_MS_CACHED : CURTAIN_MS_COLD;
+            curtainDurationMs = !introCurtain ? 0 : ZipDepthSource.isModelCached(getCacheDir()) ? CURTAIN_MS_CACHED : CURTAIN_MS_COLD;
             try {
                 AiDepthNative.setCurtainDuration((int) curtainDurationMs);
             } catch (Throwable t) {
@@ -510,7 +519,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                     if (st != vrTexture) return;
                     frameCount.incrementAndGet();
                     lastFrameAt = SystemClock.uptimeMillis();
-                    if (!curtainStarted) startCurtainFreeze();
+                    if (introCurtain && !curtainStarted) startCurtainFreeze();
                 }, handler);
                 if (!xr.attachSurfaceTexture(vrTexture)) {
                     throw new IllegalStateException("Cannot attach the VR video texture");
@@ -540,11 +549,11 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             danmakuEngine.setFixedDanmakuEnabled(fixedDanmakuEnabled);
             danmakuEngine.start(xr, danmakuEnabled, subtitleEnabled,
                     SIZE_SCALES[danmakuSizeIdx], SIZE_SCALES[subtitleSizeIdx],
-                    effectiveDanmakuDensityIdx(), danmakuSpanIdx);
+                    danmakuDensityIdx, danmakuSpanIdx);
             danmakuEngine.setDanmakuParams(danmakuDistIdx, danmakuSpanIdx, danmakuVOut);
             applyPortraitDanmakuVOutDefault(videoW, videoH);
             // Direct surfaces have no SurfaceTexture callback or shader curtain.
-            curtainDanmakuHidden = !directVideo;
+            curtainDanmakuHidden = introCurtain && !directVideo;
             refreshDanmakuSuspension();
             reloadQualitiesTsv(true);
             pollHudState(SystemClock.uptimeMillis(), true);
@@ -686,6 +695,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     }
 
     public boolean isLimit4k() {
+        SharedPreferences settings = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (settings.contains("limit_4k")) return settings.getBoolean("limit_4k", false);
         try {
             File flag = new File(getFilesDir(), "vr_limit_4k");
             if (flag.exists()) {
@@ -708,18 +719,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     }
 
     public void setLimit4k(boolean limit) {
-        try {
-            File flag = new File(getFilesDir(), "vr_limit_4k");
-            if (limit) {
-                if (!flag.exists()) flag.createNewFile();
-            } else {
-                if (flag.exists()) flag.delete();
-            }
-        } catch (Throwable ignored) {}
-        try {
-            SharedPreferences sp = getSharedPreferences("vr_player_prefs", MODE_PRIVATE);
-            sp.edit().putBoolean("limit_4k", limit).apply();
-        } catch (Throwable ignored) {}
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("limit_4k", limit).apply();
     }
 
     private void toggleLimit4k() {
@@ -1102,7 +1102,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                     danmakuDistIdx,
                     danmakuSpanIdx,
                     danmakuVOut,
-                    effectiveDanmakuDensityIdx(),
+                    danmakuDensityIdx,
                     fixedDanmakuEnabled,
                     danmakuSizeIdx,
                     subtitleSizeIdx,
@@ -1190,7 +1190,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                     danmakuDistIdx,
                     danmakuSpanIdx,
                     danmakuVOut,
-                    effectiveDanmakuDensityIdx(),
+                    danmakuDensityIdx,
                     fixedDanmakuEnabled,
                     danmakuSizeIdx,
                     subtitleSizeIdx,
@@ -1242,6 +1242,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         if (xr != null) {
             xr.setProjectionMode(projectionMode);
         }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("projection_idx", getProjModeIdx()).apply();
         if (danmakuEngine != null) {
             danmakuEngine.setProjectionMode(projectionMode);
         }
@@ -1254,6 +1255,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
 
     public void setStereoArrangementFromSettings(int arrIdx) {
         stereoArrangement = clampi(arrIdx, 0, 1);
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("stereo_arrangement", stereoArrangement).apply();
         if (projectionMode == 2 || projectionMode == 3) {
             projectionMode = (stereoArrangement == 1) ? 3 : 2;
         } else if (projectionMode == 5 || projectionMode == 6) {
@@ -1345,7 +1347,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 danmakuEngine.setDanmakuParams(danmakuDistIdx, danmakuSpanIdx, danmakuVOut);
             applyPortraitDanmakuVOutDefault(videoW, videoH);
             }
-            danmakuEngine.setDanmakuDensity(effectiveDanmakuDensityIdx());
+            danmakuEngine.setDanmakuDensity(danmakuDensityIdx);
         }
         if (spanReset) {
             applyScreenParams();
@@ -1353,10 +1355,6 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         return spanReset;
     }
 
-    private int effectiveDanmakuDensityIdx() {
-        if (danmakuSpanIdx == 3 || is3dVideoActive()) return 0;
-        return danmakuDensityIdx;
-    }
 
     public void setDanmakuSpanIdx(int idx) {
         int clamped = clampi(idx, 0, 3);
@@ -1374,15 +1372,11 @@ public final class VrPlayerActivity extends Activity implements Runnable {
         if (danmakuEngine != null) {
             danmakuEngine.setDanmakuParams(danmakuDistIdx, danmakuSpanIdx, danmakuVOut);
             applyPortraitDanmakuVOutDefault(videoW, videoH);
-            danmakuEngine.setDanmakuDensity(effectiveDanmakuDensityIdx());
+            danmakuEngine.setDanmakuDensity(danmakuDensityIdx);
         }
         applyScreenParams();
         String[] names = {"常规平幕", "广角 130°", "180° 全景包围", "3D 环绕跑道"};
-        if (danmakuSpanIdx == 3) {
-            showVrOsd("弹幕形态: 3D 环绕跑道 (密度限制 25%)");
-        } else {
-            showVrOsd("弹幕形态: " + names[danmakuSpanIdx]);
-        }
+        showVrOsd("弹幕形态: " + names[danmakuSpanIdx]);
         updateHud();
     }
 
@@ -1405,6 +1399,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
     public void setScreenPitchPresetIdx(int idx) {
         screenPitchPresetIdx = clampi(idx, 0, 4);
         screenPitchOffset = PITCH_PRESETS_RAD[screenPitchPresetIdx];
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("pitch_idx", screenPitchPresetIdx).apply();
         applyScreenParams();
         String[] names = {"平视 (0°)", "微仰 (15°)", "舒服 (30°)", "半躺 (45°)", "卧姿 (65°)"};
         showVrOsd("画面俯仰: " + names[screenPitchPresetIdx]);
@@ -1445,22 +1440,6 @@ public final class VrPlayerActivity extends Activity implements Runnable {
 
     public void setDanmakuDensityIdx(int idx) {
         int clamped = clampi(idx, 0, 3);
-        if (danmakuSpanIdx == 3 && clamped > 0) {
-            if (danmakuEngine != null) {
-                danmakuEngine.setDanmakuDensity(0);
-            }
-            showVrOsd("3D 环绕跑道模式下弹幕密度上限为 25%");
-            updateHud();
-            return;
-        }
-        if (is3dVideoActive() && clamped > 0) {
-            if (danmakuEngine != null) {
-                danmakuEngine.setDanmakuDensity(0);
-            }
-            showVrOsd("开启 3D 时所有弹幕密度上限为 25%");
-            updateHud();
-            return;
-        }
         danmakuDensityIdx = clamped;
         try {
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -1468,7 +1447,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                     .apply();
         } catch (Throwable ignored) {}
         if (danmakuEngine != null) {
-            danmakuEngine.setDanmakuDensity(effectiveDanmakuDensityIdx());
+            danmakuEngine.setDanmakuDensity(danmakuDensityIdx);
         }
         String[] names = {"稀少 (25%)", "适中 (50%)", "标准 (75%)", "满屏 (100%)"};
         showVrOsd("弹幕密度: " + names[danmakuDensityIdx]);
@@ -2034,14 +2013,8 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                     .apply();
         } catch (Throwable ignored) {}
         boolean spanReset = enforceDanmaku3dConstraints();
-        String osdSuffix = "";
-        if (spanReset) {
-            osdSuffix = " · 弹幕已切常规平幕 (限25%)";
-        } else if (is3dVideoActive() && danmakuDensityIdx > 0) {
-            osdSuffix = " · 弹幕密度已限 25%";
-        }
-        showVrOsd("播放模式: " + modeName + osdSuffix);
-        Log.i(TAG, "Switched stereo mode to: " + modeName + " (id=" + stereoMode + ", level=" + synth3dLevel + ", subProt=" + SUB_PROT_PCTS[clampi(subProtIdx, 0, 4)] + "%, dmSpan=" + danmakuSpanIdx + ", dmEffDens=" + effectiveDanmakuDensityIdx() + ")");
+        showVrOsd("播放模式: " + modeName + (spanReset ? " · 弹幕已切常规平幕" : ""));
+        Log.i(TAG, "Switched stereo mode to: " + modeName + " (id=" + stereoMode + ", level=" + synth3dLevel + ", subProt=" + SUB_PROT_PCTS[clampi(subProtIdx, 0, 4)] + "%, dmSpan=" + danmakuSpanIdx + ", dmEffDens=" + danmakuDensityIdx + ")");
         pushScreenParams(true);
         updateHud();
         syncAiDepth();
@@ -2142,7 +2115,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
             zipDepthDelayRunnable = null;
         }
         final boolean cached = ZipDepthSource.isModelCached(getCacheDir());
-        curtainDurationMs = cached ? CURTAIN_MS_CACHED : CURTAIN_MS_COLD;
+        curtainDurationMs = !introCurtain ? 0 : cached ? CURTAIN_MS_CACHED : CURTAIN_MS_COLD;
         // native uses the SAME value; set it before the first rendered frame.
         try {
             AiDepthNative.setCurtainDuration((int) curtainDurationMs);
@@ -2265,6 +2238,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                 ? ZipDepthSource.EXPERIMENTAL_MAPS_PER_SECOND
                 : ZipDepthSource.DEFAULT_MAPS_PER_SECOND;
         depthRateCap = cap;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("depth_rate", cap).apply();
         if (zipDepthSource != null) {
             zipDepthSource.setTargetMapsPerSecond(cap);
         }

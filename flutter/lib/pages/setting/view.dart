@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'package:PiliPlus/common/widgets/custom_icon.dart';
 import 'package:PiliPlus/common/widgets/flutter/list_tile.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
@@ -7,9 +8,7 @@ import 'package:PiliPlus/models/common/setting_type.dart';
 import 'package:PiliPlus/pages/about/view.dart';
 import 'package:PiliPlus/pages/login/controller.dart';
 import 'package:PiliPlus/pages/setting/common_setting.dart';
-import 'package:PiliPlus/pages/setting/widgets/switch_item.dart';
-import 'package:PiliPlus/utils/storage_key.dart';
-import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:PiliPlus/pages/setting/pages/vr_settings.dart';
 import 'package:PiliPlus/pages/setting/widgets/multi_select_dialog.dart';
 import 'package:PiliPlus/pages/webdav/view.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -185,13 +184,11 @@ class _SettingPageState extends State<SettingPage> {
       padding: EdgeInsets.only(bottom: padding.bottom + 100),
       children: [
         _buildSearchItem(theme),
-        SetSwitchItem(
-          title: 'VR 限制4K分辨率',
-          subtitle: '开启限制长边为2560以防发热降频（上版本效果），关闭为无上限自适应',
+        if (Platform.isAndroid) ListTile(
           leading: const Icon(Icons.vrpano_outlined),
-          setKey: SettingBoxKey.vrLimit4k,
-          defaultVal: false,
-          onChanged: (value) => Pref.vrLimit4k = value,
+          title: Text('VR 设置', style: titleStyle),
+          subtitle: Text('沉浸播放、巨幕、3D、弹幕和字幕', style: subTitleStyle),
+          onTap: () => Get.to(() => const VrSettingsPage()),
         ),
 
         ..._items

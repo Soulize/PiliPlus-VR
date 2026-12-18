@@ -1,0 +1,164 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+class VrSettingsPage extends StatefulWidget {
+  const VrSettingsPage({super.key});
+
+  @override
+  State<VrSettingsPage> createState() => _VrSettingsPageState();
+}
+
+class _VrSettingsPageState extends State<VrSettingsPage> {
+  static const channel = MethodChannel('com.example.piliplus/vr_bridge');
+  final values = <String, dynamic>{};
+  bool loading = true;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final data = await channel.invokeMapMethod<String, dynamic>('getVrSettings');
+      if (!mounted) return;
+      values.addAll(data ?? {});
+      failed = false;
+    } catch (_) {
+      failed = true;
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> save(String key, Object value) async {
+    setState(() => values[key] = value);
+    try {
+      await channel.invokeMethod<void>('setVrSetting', {'key': key, 'value': value});
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('保存失败，请重试')));
+      values.remove(key);
+      await load();
+    }
+  }
+
+  Widget section(String title) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
+    child: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(
+      color: Theme.of(context).colorScheme.primary,
+    )),
+  );
+
+  Widget toggle(String key, String title, bool fallback, [String? hint]) =>
+      SwitchListTile(
+        title: Text(title),
+        subtitle: hint == null ? null : Text(hint),
+        value: values[key] as bool? ?? fallback,
+        onChanged: (value) => save(key, value),
+      );
+
+  Widget choice(String key, String title, List<String> labels, int fallback,
+      {List<int>? codes, int? disabled}) {
+    final options = codes ?? List<int>.generate(labels.length, (i) => i);
+    final selected = options.indexOf(values[key] as int? ?? fallback);
+    return ListTile(
+      title: Text(title),
+      subtitle: Text(labels[selected < 0 ? 0 : selected]),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () async {
+        final result = await showDialog<int>(
+          context: context,
+          builder: (dialog) => SimpleDialog(
+            title: Text(title),
+            children: [
+              for (int i = 0; i < labels.length; i++)
+                ListTile(
+                  title: Text(labels[i]),
+                  enabled: disabled != i,
+                  selected: selected == i,
+                  trailing: selected == i ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.pop(dialog, options[i]),
+                ),
+            ],
+          ),
+        );
+        if (result != null && mounted) await save(key, result);
+      },
+    );
+  }
+
+  Widget slider(String key, String title, double fallback, double min, double max) {
+    final value = ((values[key] as num?)?.toDouble() ?? fallback).clamp(min, max).toDouble();
+    final label = key == 'screen_fov'
+        ? '${(value / 0.7 * 100).round()}%'
+        : '${value.toStringAsFixed(1)} 米';
+    return ListTile(
+      title: Text(title),
+      trailing: Text(label),
+      subtitle: Slider(
+        min: min, max: max, value: value,
+        divisions: key == 'screen_fov' ? 295 : 248,
+        onChanged: (v) => setState(() => values[key] = v),
+        onChangeEnd: (v) => save(key, v),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final projection = values['projection_idx'] ?? 0;
+    final stereo = values['stereo_mode'] ?? 0;
+    final in3d = projection == 0 ? stereo != 0 : projection == 2 || projection == 4;
+    const sizes = ['小 75%', '标准 100%', '大 125%', '特大 150%'];
+    return Scaffold(
+      appBar: AppBar(title: const Text('VR 设置')),
+      body: SafeArea(
+        child: loading
+            ? const Center(child: CircularProgressIndicator())
+            : failed
+                ? Center(child: TextButton(onPressed: load, child: const Text('读取失败，点击重试')))
+                : ListView(
+                    padding: const EdgeInsets.only(bottom: 32),
+                    children: [
+                      section('沉浸播放'),
+                      toggle('auto_enter_vr', '自动进入 VR', true),
+                      toggle('intro_curtain', '开场拉幕动画', true, '关闭后直接播放，跳过首帧停顿'),
+                      toggle('default_passthrough', '默认开启透视', true, '关闭后使用全黑影院背景'),
+                      toggle('limit_4k', '限制渲染分辨率', false, '开启后将长边限制在 2560 像素'),
+                      choice('projection_idx', '播放格式', ['巨幕影院', 'VR180', '双目 180°', 'VR360', '双目 360°'], 0),
+                      choice('stereo_mode', '巨幕立体模式', ['普通 2D', '左右 3D（SBS）', '上下 3D（OU）', 'AI 合成 3D'], 0),
+                      choice('stereo_arrangement', '双目全景排列', ['左右（SBS）', '上下（OU）'], 0),
+                      toggle('sbs_uncompressed', '全宽 SBS', false, '关闭后使用半宽 SBS'),
+                      const Divider(),
+                      section('巨幕'),
+                      slider('screen_fov', '画面大小', 0.7, 0.05, 3.0),
+                      slider('screen_dist', '观看距离', 2.5, 0.2, 25.0),
+                      choice('screen_curve_idx', '屏幕曲率', ['平面', '微曲 40%', '标准 70%', '环幕 100%'], 1),
+                      choice('pitch_idx', '画面仰角', ['平视 0°', '微仰 15°', '仰视 30°', '半躺 45°', '卧姿 65°'], 0),
+                      const Divider(),
+                      section('弹幕与字幕'),
+                      toggle('danmaku_enabled', '显示弹幕', true),
+                      choice('danmaku_density_idx', '弹幕密度', ['稀少 25%', '适中 50%', '标准 75%', '满屏 100%'], 2),
+                      toggle('fixed_danmaku_enabled', '显示顶部和底部固定弹幕', true),
+                      choice('danmaku_size_idx', '弹幕字号', sizes, 1),
+                      choice('danmaku_dist_idx', '弹幕出屏距离', ['贴屏 99%', '微浮 88%', '出屏 76%', '近眼 64%'], 1),
+                      choice('danmaku_span_idx', '弹幕水平范围', ['常规平幕', '广角 130°', '全景包围 180°', '3D 环绕跑道（仅限 2D）'], 0, disabled: in3d ? 3 : null),
+                      toggle('danmaku_vout', '弹幕上下出屏', false),
+                      toggle('subtitle_enabled', '显示字幕', true),
+                      choice('subtitle_size_idx', '字幕字号', sizes, 1),
+                      const Divider(),
+                      section('AI 合成 3D'),
+                      choice('synth_3d_level', '立体强度', ['弱', '中', '强'], 1, codes: [1, 2, 3]),
+                      choice('sub_prot_idx', '底部字幕保护区', ['关闭', '10%', '16%', '22%', '28%'], 2),
+                      toggle('ai_depth_enabled', '使用 ZipDepth AI', false, '关闭后使用内置景深算法'),
+                      choice('depth_rate', '深度图帧率上限', ['20 张/秒', '30 张/秒'], 30, codes: [20, 30]),
+                      choice('ai_edge_enhance_idx', '边缘增强', ['关闭', '均衡', '强锐化'], 1),
+                      toggle('show_depth_map', '显示调试深度图', false, '红色表示近处，蓝色表示远处'),
+                    ],
+                  ),
+      ),
+    );
+  }
+}

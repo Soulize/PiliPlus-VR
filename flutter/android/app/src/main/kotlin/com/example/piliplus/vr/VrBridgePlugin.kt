@@ -26,8 +26,51 @@ class VrBridgePlugin(private val activity: Activity) : MethodChannel.MethodCallH
         }
     }
 
+    private val settings by lazy {
+        activity.getSharedPreferences("pili_vr", Activity.MODE_PRIVATE)
+    }
+
+    private fun readSettings(): Map<String, Any?> {
+        val values = mutableMapOf<String, Any?>()
+        values.putAll(settings.all)
+        if (!settings.contains("limit_4k")) {
+            values["limit_4k"] = java.io.File(activity.filesDir, "vr_limit_4k").exists() ||
+                (VrState.readHiveBool(activity, "vrLimit4k")
+                    ?: activity.getSharedPreferences("vr_player_prefs", Activity.MODE_PRIVATE)
+                        .getBoolean("limit_4k", false))
+        }
+        return values
+    }
+
+    private fun saveSetting(key: String, value: Any) {
+        val edit = settings.edit()
+        when (key) {
+            "auto_enter_vr" -> return VrState.setAutoEnter(activity, value as Boolean)
+            "intro_curtain", "limit_4k", "default_passthrough", "danmaku_enabled",
+            "subtitle_enabled", "fixed_danmaku_enabled", "danmaku_vout", "sbs_uncompressed",
+            "ai_depth_enabled", "show_depth_map" -> edit.putBoolean(key, value as Boolean)
+            "screen_fov", "screen_dist" -> {
+                edit.putFloat(key, (value as Number).toFloat())
+                edit.putInt("prefs_version", 4)
+            }
+            "projection_idx", "stereo_arrangement", "stereo_mode", "synth_3d_level",
+            "depth_rate", "pitch_idx", "screen_curve_idx", "danmaku_dist_idx",
+            "danmaku_span_idx", "danmaku_density_idx", "danmaku_size_idx",
+            "subtitle_size_idx", "sub_prot_idx", "ai_edge_enhance_idx" ->
+                edit.putInt(key, value as Int)
+            else -> throw IllegalArgumentException("Unknown VR setting: $key")
+        }
+        edit.apply()
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "getVrSettings" -> result.success(readSettings())
+            "setVrSetting" -> {
+                saveSetting(requireNotNull(call.argument<String>("key")),
+                    requireNotNull(call.argument<Any>("value")))
+                result.success(null)
+            }
             "openVrPlayer" -> {
                 if (isQuestDevice()) {
                     result.success(VrState.enterVR(activity))

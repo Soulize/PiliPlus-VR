@@ -792,10 +792,9 @@ public final class VrHudRenderer {
                             new String[]{"\u5173\u95ed (\u4ec5\u89c6\u9891\u9ad8\u5ea6)", "\u5f00\u542f (\u5929\u5e55\u5730\u9762\u5ef6\u5c55)"},
                             danmakuVOut ? 1 : 0, 36f, 10.5f);
                 } else if (r == 3) {
-                    int densityMask = (danmakuSpanIdx == 3 || is3dVideo) ? 0b0001 : 0b1111;
                     drawRowPills(c, cy,
                             new String[]{"\u7a00\u5c11 25%", "\u9002\u4e2d 50%", "\u6807\u51c6 75%", "\u6ee1\u5c4f 100%"},
-                            danmakuDensityIdx, 36f, 10.5f, densityMask);
+                            danmakuDensityIdx, 36f, 10.5f);
                 } else if (r == 4) {
                     drawRowPills(c, cy,
                             new String[]{"\u5173\u95ed (\u4ec5\u663e\u793a\u6eda\u52a8)", "\u5f00\u542f (\u663e\u793a\u9876\u90e8/\u5e95\u90e8)"},
