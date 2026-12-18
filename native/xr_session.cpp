@@ -50,19 +50,11 @@ constexpr int32_t kCursorSize = 64;
 
 constexpr float kHudDistance = 1.45f;
 constexpr float kHudWidth1M = 0.88f;
-constexpr float kHudHeightOffset = -0.3f;
-// HUD / settings / OSD overlays are pinned at a FIXED distance, so their
-// apparent size no longer changes when the virtual screen is pushed away or
-// pulled closer. kFixedSettingsW keeps the settings card at exactly the same
-// angular width it had with the default 2.5 m screen (old settings_dist 2.3 m),
-// so nothing changes visually until the user actually moves the screen.
 constexpr float kFixedUiDist = 1.4f;
 constexpr float kFixedSettingsW = 0.95f * kFixedUiDist / 2.3f;
-// The settings card sits above the video's top edge. kSettingsUpExtra is
-// measured from that edge to the card's centre and keeps a little breathing
-// room above the picture. The raycast hit test uses the same constant so the
-// visible card and its hit box stay aligned.
-constexpr float kSettingsUpExtra = 0.19f;
+constexpr float kPanelWidth = kHudWidth1M * kFixedUiDist / kHudDistance;
+constexpr float kPanelHeight = kPanelWidth * kHudHeight / kHudWidth;
+constexpr float kCardHeight = kFixedSettingsW * kSettingsHeight / kSettingsWidth;
 
 XrQuaternionf QuatFromYaw(float yaw)
 {
@@ -124,6 +116,22 @@ XrQuaternionf QuatFromYawPitch(float yaw, float pitch)
 	float cp = std::cos(pitch * 0.5f);
 	float sp = std::sin(pitch * 0.5f);
 	return XrQuaternionf{ cy * sp, sy * cp, -sy * sp, cy * cp };
+}
+
+// Use the same HUD-local plane for drawing and for both controller and hand rays.
+XrPosef ControlPose(float yaw, float pitch, const ScreenParams &params,
+		const XrVector3f &origin, bool settings)
+{
+	const float halfHeight = std::atan(std::tan(params.centralAngle * 0.5f)
+			/ std::max(0.2f, params.aspectRatio));
+	const float heightAngle = params.radius > 0.1f ? std::atan2(params.heightOffset, params.radius) : 0.0f;
+	const float hudPitch = pitch + heightAngle - std::clamp(halfHeight + 0.08f, 0.22f, 0.55f);
+	const XrQuaternionf orientation = QuatFromYawPitch(yaw, hudPitch);
+	// The battery/time pill ends at row 630 of the 640-row HUD. Align the
+	// card's top edge with the HUD bottom, keeping both transparent margins.
+	const float down = settings ? (kPanelHeight + kCardHeight) * 0.5f : 0.0f;
+	const XrVector3f offset = RotateVector(orientation, XrVector3f{0.0f, -down, -kFixedUiDist});
+	return XrPosef{orientation, {origin.x + offset.x, origin.y + offset.y, origin.z + offset.z}};
 }
 
 XrQuaternionf QuatMul(const XrQuaternionf &a, const XrQuaternionf &b)
@@ -1164,24 +1172,8 @@ bool XrVideoSession::UpdateSettingsLayer(XrCompositionLayerQuad &layer, float ya
 	layer.subImage.imageRect.extent = XrExtent2Di{kSettingsWidth, kSettingsHeight};
 	layer.subImage.imageArrayIndex = 0;
 
-	float half_v_angle = std::atan(std::tan(params.centralAngle * 0.5f) / std::max(0.2f, params.aspectRatio));
-	float height_angle = (params.radius > 0.1f) ? std::atan2(params.heightOffset, params.radius) : 0.0f;
-	float up_angle = half_v_angle + kSettingsUpExtra;
-	float settings_pitch = pitch + height_angle + up_angle;
-	const float settings_dist = kFixedUiDist;
-
-	const float settings_w = kFixedSettingsW;
-	float settings_h = settings_w * (float)kSettingsHeight / (float)kSettingsWidth;
-	layer.size = XrExtent2Df{settings_w, settings_h};
-
-	float cos_p = std::cos(settings_pitch);
-	float sin_p = std::sin(settings_pitch);
-	layer.pose.orientation = QuatFromYawPitch(yaw, settings_pitch);
-	layer.pose.position = XrVector3f{
-		recenter_pos.x - std::sin(yaw) * cos_p * settings_dist,
-		recenter_pos.y + sin_p * settings_dist,
-		recenter_pos.z - std::cos(yaw) * cos_p * settings_dist
-	};
+	layer.size = XrExtent2Df{kFixedSettingsW, kCardHeight};
+	layer.pose = ControlPose(yaw, pitch, params, recenter_pos, true);
 	return true;
 }
 
@@ -1266,21 +1258,8 @@ bool XrVideoSession::UpdateHudLayer(XrCompositionLayerQuad &layer, float yaw, fl
 	}
 
 
-	const float hud_dist = kFixedUiDist;
-	float hud_scale = hud_dist / 1.45f;
-	layer.size = XrExtent2Df{kHudWidth1M * hud_scale, kHudWidth1M * hud_scale * (float)kHudHeight / (float)kHudWidth};
-	float half_v_angle = std::atan(std::tan(params.centralAngle * 0.5f) / std::max(0.2f, params.aspectRatio));
-	float height_angle = (params.radius > 0.1f) ? std::atan2(params.heightOffset, params.radius) : 0.0f;
-	float down_angle = std::clamp(half_v_angle + 0.08f, 0.22f, 0.55f);
-	float hud_pitch = pitch + height_angle - down_angle;
-	float cos_p = std::cos(hud_pitch);
-	float sin_p = std::sin(hud_pitch);
-	layer.pose.orientation = QuatFromYawPitch(yaw, hud_pitch);
-	layer.pose.position = XrVector3f{
-		recenter_pos.x - std::sin(yaw) * cos_p * hud_dist,
-		recenter_pos.y + sin_p * hud_dist,
-		recenter_pos.z - std::cos(yaw) * cos_p * hud_dist
-	};
+	layer.size = XrExtent2Df{kPanelWidth, kPanelHeight};
+	layer.pose = ControlPose(yaw, pitch, params, recenter_pos, false);
 	return true;
 }
 
@@ -2083,24 +2062,13 @@ int XrVideoSession::UpdatePointerRay(int slot, float ox, float oy, float oz, flo
 	const bool hud_vis = hud_visible_.load();
 	const bool set_vis = settings_visible_.load();
 
-	// 0. Check intersection with upper Settings Quad when Settings is open
 	if(set_vis)
 	{
-		float half_v_angle = std::atan(std::tan(params.centralAngle * 0.5f) / std::max(0.2f, params.aspectRatio));
-		float height_angle = (params.radius > 0.1f) ? std::atan2(params.heightOffset, params.radius) : 0.0f;
-		float up_angle = half_v_angle + kSettingsUpExtra;
-		float settings_pitch = total_pitch + height_angle + up_angle;
-		const float settings_dist = kFixedUiDist;
-		float cos_set_p = std::cos(settings_pitch);
-		float sin_set_p = std::sin(settings_pitch);
-		XrQuaternionf settings_ori = QuatFromYawPitch(total_yaw, settings_pitch);
-		XrVector3f settings_pos{
-			recenter_pos.x - std::sin(total_yaw) * cos_set_p * settings_dist,
-			recenter_pos.y + sin_set_p * settings_dist,
-			recenter_pos.z - std::cos(total_yaw) * cos_set_p * settings_dist
-		};
+		const XrPosef card = ControlPose(total_yaw, total_pitch, params, recenter_pos, true);
+		const auto &settings_ori = card.orientation;
+		const auto &settings_pos = card.position;
 		const float set_w = kFixedSettingsW;
-		float set_h = set_w * (float)kSettingsHeight / (float)kSettingsWidth;
+		const float set_h = kCardHeight;
 
 		XrVector3f p_set = RotateByInverse(settings_ori, XrVector3f{ox - settings_pos.x, oy - settings_pos.y, oz - settings_pos.z});
 		XrVector3f d_set = RotateByInverse(settings_ori, XrVector3f{dx, dy, dz});
@@ -2137,22 +2105,11 @@ int XrVideoSession::UpdatePointerRay(int slot, float ox, float oy, float oz, flo
 	// 1. Check intersection with HUD Quad when HUD is visible
 	if(hud_vis)
 	{
-		const float hud_dist = kFixedUiDist;
-		float hud_scale = hud_dist / 1.45f;
-		float half_v_angle = std::atan(std::tan(params.centralAngle * 0.5f) / std::max(0.2f, params.aspectRatio));
-		float height_angle = (params.radius > 0.1f) ? std::atan2(params.heightOffset, params.radius) : 0.0f;
-		float down_angle = std::clamp(half_v_angle + 0.08f, 0.22f, 0.55f);
-		float hud_pitch = total_pitch + height_angle - down_angle;
-		float cos_hp = std::cos(hud_pitch);
-		float sin_hp = std::sin(hud_pitch);
-		XrQuaternionf hud_ori = QuatFromYawPitch(total_yaw, hud_pitch);
-		XrVector3f hud_pos{
-			recenter_pos.x - std::sin(total_yaw) * cos_hp * hud_dist,
-			recenter_pos.y + sin_hp * hud_dist,
-			recenter_pos.z - std::cos(total_yaw) * cos_hp * hud_dist
-		};
-		float hud_w = kHudWidth1M * hud_scale;
-		float hud_h = hud_w * (float)kHudHeight / (float)kHudWidth;
+		const XrPosef panel = ControlPose(total_yaw, total_pitch, params, recenter_pos, false);
+		const auto &hud_ori = panel.orientation;
+		const auto &hud_pos = panel.position;
+		const float hud_w = kPanelWidth;
+		const float hud_h = kPanelHeight;
 
 		XrVector3f p_hud = RotateByInverse(hud_ori, XrVector3f{ox - hud_pos.x, oy - hud_pos.y, oz - hud_pos.z});
 		XrVector3f d_hud = RotateByInverse(hud_ori, XrVector3f{dx, dy, dz});
