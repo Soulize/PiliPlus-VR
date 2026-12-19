@@ -84,6 +84,7 @@ class PlayUrlModel {
     final qualities = acceptQuality ??= <int>[];
     // 画质选择只依赖本次返回的 DASH 流，避免沿用 HTTP 响应中的试看次数。
     trialInfo = null;
+    final originalQualities = targetVideos.availableVideoQualities;
     final addedVideos = <VideoItem>[];
 
     for (final stream in reply.vodInfo.streamList) {
@@ -92,10 +93,11 @@ class PlayUrlModel {
       final dashVideo = stream.dashVideo;
       final q = streamInfo.quality;
       if (q <= 0 || dashVideo.baseUrl.isEmpty) continue;
-      if (!streamInfo.needVip && !streamInfo.vipFree) continue;
-
-      // 同一画质可能已通过 HTTP 获取，仍需标记为可反复选择的试看画质。
-      _trialQualities.add(q);
+      if (streamInfo.needVip || streamInfo.vipFree) {
+        _trialQualities.add(q);
+      } else if (originalQualities.contains(q)) {
+        continue;
+      }
 
       final codecName = switch (dashVideo.codecid) {
         13 => 'av01',
