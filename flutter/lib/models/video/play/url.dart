@@ -61,38 +61,32 @@ class PlayUrlModel {
   List<SegmentItemModel>? clipInfoList;
   TrialInfo? trialInfo;
 
-  /// 是否属于官方免费高清 / 4K 试看画质（不涉及任何会员权益绕过）
+  final Set<int> _trialQualities = {};
+
   bool isTrialQuality(int? qualityCode) {
     if (qualityCode == null) return false;
     final info = trialInfo;
-    return info != null &&
-        info.trialAble &&
-        info.trialQualityType == qualityCode;
+    return _trialQualities.contains(qualityCode) ||
+        (info != null &&
+            info.trialAble &&
+            info.trialQualityType == qualityCode);
   }
 
-  /// 将官方 gRPC PlayViewUniteReply 返回的试看元数据与 DASH 试看流地址
-  /// 合并进当前 PlayUrlModel，使播放器可直接选中并播放官方 4K 试看流。
-  /// 返回新增合并的视频流数量。
+  /// 将有实际播放地址的试看流加入普通 DASH 画质列表，供播放器和 VR 共用。
   int mergeTrialFromPlayViewUnite(PlayViewUniteReply reply) {
+    if (!reply.hasVodInfo()) return 0;
     if (reply.hasQnTrialInfo()) {
-      final qnTrial = reply.qnTrialInfo;
-      if (qnTrial.trialAble) {
-        trialInfo = TrialInfo.fromQnTrialInfo(qnTrial);
-      }
+      trialInfo = TrialInfo.fromQnTrialInfo(reply.qnTrialInfo);
     }
 
-    final info = trialInfo;
-    if (info == null || !info.trialAble || !reply.hasVodInfo()) {
-      return 0;
-    }
-    final targetDash = dash;
-    final targetVideos = targetDash?.video;
+    final targetVideos = dash?.video;
     if (targetVideos == null) {
       return 0;
     }
 
     final formats = supportFormats ??= <FormatItem>[];
     final qualities = acceptQuality ??= <int>[];
+    final originalQualities = targetVideos.availableVideoQualities;
     final addedVideos = <VideoItem>[];
 
     for (final stream in reply.vodInfo.streamList) {
@@ -101,8 +95,12 @@ class PlayUrlModel {
       final dashVideo = stream.dashVideo;
       final q = streamInfo.quality;
       if (q <= 0 || dashVideo.baseUrl.isEmpty) continue;
-      // 仅合并服务端明确允许试看的画质（或与其同码率候选）
-      if (info.trialQualityType > 0 && q != info.trialQualityType) continue;
+      if (originalQualities.contains(q) && !isTrialQuality(q)) {
+        continue;
+      }
+      if (streamInfo.needVip || streamInfo.vipFree || isTrialQuality(q)) {
+        _trialQualities.add(q);
+      }
 
       final codecName = switch (dashVideo.codecid) {
         13 => 'av01',
@@ -159,8 +157,9 @@ class PlayUrlModel {
     }
     formats.sort((a, b) => (b.quality ?? 0).compareTo(a.quality ?? 0));
     qualities.sort((a, b) => b.compareTo(a));
+    final previousCount = targetVideos.length;
     targetVideos.merge(addedVideos);
-    return addedVideos.length;
+    return targetVideos.length - previousCount;
   }
 
   @pragma('vm:notify-debugger-on-exception')

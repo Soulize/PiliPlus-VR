@@ -714,13 +714,6 @@ class VideoDetailController extends GetxController
       audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
     }
 
-    final trialInfo = data.trialInfo;
-    if (trialInfo != null &&
-        trialInfo.trialAble &&
-        trialInfo.trialQualityType == currentVideoQa.code &&
-        trialInfo.startToast != null) {
-      SmartDialog.showToast(trialInfo.startToast!);
-    }
     _exportVrQualities();
     playerInit();
   }
@@ -923,7 +916,7 @@ class VideoDetailController extends GetxController
       data = response;
       if (data.dash != null) {
         await _supplementVideoQualities();
-        if (isLoginVideo && isUgc) {
+        if (isLoginVideo && isUgc && !Accounts.isVideoVip) {
           final trialRes = await VideoGrpc.playViewUnite(
             aid: aid,
             bvid: bvid,
@@ -1041,13 +1034,6 @@ class VideoDetailController extends GetxController
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
       } else {
         audioUrl = '';
-      }
-      final trialInfo = data.trialInfo;
-      if (trialInfo != null &&
-          trialInfo.trialAble &&
-          trialInfo.trialQualityType == currentVideoQa.value?.code &&
-          trialInfo.startToast != null) {
-        SmartDialog.showToast(trialInfo.startToast!);
       }
       _exportVrQualities();
       await initPlayerIfNeeded(autoFullScreenFlag);
