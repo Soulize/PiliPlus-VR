@@ -1,5 +1,7 @@
 import 'dart:math' show max, min;
 
+import 'package:PiliPlus/grpc/bilibili/app/playerunite/v1.pb.dart'
+    show PlayViewUniteReply;
 import 'package:PiliPlus/grpc/bilibili/playershared.pb.dart' show QnTrialInfo;
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
@@ -66,6 +68,91 @@ class PlayUrlModel {
     return info != null &&
         info.trialAble &&
         info.trialQualityType == qualityCode;
+  }
+
+  /// 将官方 gRPC PlayViewUniteReply 返回的试看元数据与 DASH 试看流地址
+  /// 合并进当前 PlayUrlModel，使播放器可直接选中并播放官方 4K 试看流。
+  /// 返回新增合并的视频流数量。
+  int mergeTrialFromPlayViewUnite(PlayViewUniteReply reply) {
+    if (reply.hasQnTrialInfo()) {
+      final qnTrial = reply.qnTrialInfo;
+      if (qnTrial.trialAble) {
+        trialInfo = TrialInfo.fromQnTrialInfo(qnTrial);
+      }
+    }
+
+    final info = trialInfo;
+    if (info == null || !info.trialAble || !reply.hasVodInfo()) {
+      return 0;
+    }
+    final targetDash = dash;
+    final targetVideos = targetDash?.video;
+    if (targetVideos == null) {
+      return 0;
+    }
+
+    final formats = supportFormats ??= <FormatItem>[];
+    final qualities = acceptQuality ??= <int>[];
+    final addedVideos = <VideoItem>[];
+
+    for (final stream in reply.vodInfo.streamList) {
+      if (!stream.hasDashVideo() || !stream.hasStreamInfo()) continue;
+      final streamInfo = stream.streamInfo;
+      final dashVideo = stream.dashVideo;
+      final q = streamInfo.quality;
+      if (q <= 0 || dashVideo.baseUrl.isEmpty) continue;
+      // 仅合并服务端明确允许试看的画质（或与其同码率候选）
+      if (info.trialQualityType > 0 && q != info.trialQualityType) continue;
+
+      if (!formats.any((f) => f.quality == q)) {
+        formats.add(
+          FormatItem(
+            quality: q,
+            format: streamInfo.format,
+            newDesc: streamInfo.newDescription.isNotEmpty
+                ? streamInfo.newDescription
+                : streamInfo.description,
+            displayDesc: streamInfo.displayDesc,
+          ),
+        );
+      }
+      if (!qualities.contains(q)) {
+        qualities.add(q);
+      }
+
+      final codecName = switch (dashVideo.codecid) {
+        13 => 'av01',
+        12 => 'hev1',
+        7 => 'avc1',
+        _ => null,
+      };
+      addedVideos.add(
+        VideoItem(
+          id: q,
+          baseUrl: dashVideo.baseUrl,
+          backupUrl: dashVideo.backupUrl.isEmpty
+              ? null
+              : dashVideo.backupUrl.toList(),
+          bandWidth: dashVideo.bandwidth,
+          codecs: codecName,
+          width: dashVideo.width > 0 ? dashVideo.width : null,
+          height: dashVideo.height > 0 ? dashVideo.height : null,
+          frameRate: dashVideo.frameRate.isNotEmpty
+              ? dashVideo.frameRate
+              : null,
+          codecid: dashVideo.codecid > 0 ? dashVideo.codecid : null,
+          quality: VideoQuality.fromFormat(q, formats),
+        ),
+      );
+    }
+
+    if (addedVideos.isEmpty) {
+      return 0;
+    }
+    formats.sort((a, b) => (b.quality ?? 0).compareTo(a.quality ?? 0));
+    qualities.sort((a, b) => b.compareTo(a));
+    targetVideos.merge(addedVideos);
+    return addedVideos.length;
   }
 
   @pragma('vm:notify-debugger-on-exception')
