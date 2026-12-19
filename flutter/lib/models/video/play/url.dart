@@ -75,10 +75,6 @@ class PlayUrlModel {
   /// 将有实际播放地址的试看流加入普通 DASH 画质列表，供播放器和 VR 共用。
   int mergeTrialFromPlayViewUnite(PlayViewUniteReply reply) {
     if (!reply.hasVodInfo()) return 0;
-    if (reply.hasQnTrialInfo()) {
-      trialInfo = TrialInfo.fromQnTrialInfo(reply.qnTrialInfo);
-    }
-
     final targetVideos = dash?.video;
     if (targetVideos == null) {
       return 0;
@@ -86,7 +82,8 @@ class PlayUrlModel {
 
     final formats = supportFormats ??= <FormatItem>[];
     final qualities = acceptQuality ??= <int>[];
-    final originalQualities = targetVideos.availableVideoQualities;
+    // 画质选择只依赖本次返回的 DASH 流，避免沿用 HTTP 响应中的试看次数。
+    trialInfo = null;
     final addedVideos = <VideoItem>[];
 
     for (final stream in reply.vodInfo.streamList) {
@@ -95,12 +92,10 @@ class PlayUrlModel {
       final dashVideo = stream.dashVideo;
       final q = streamInfo.quality;
       if (q <= 0 || dashVideo.baseUrl.isEmpty) continue;
-      if (originalQualities.contains(q) && !isTrialQuality(q)) {
-        continue;
-      }
-      if (streamInfo.needVip || streamInfo.vipFree || isTrialQuality(q)) {
-        _trialQualities.add(q);
-      }
+      if (!streamInfo.needVip && !streamInfo.vipFree) continue;
+
+      // 同一画质可能已通过 HTTP 获取，仍需标记为可反复选择的试看画质。
+      _trialQualities.add(q);
 
       final codecName = switch (dashVideo.codecid) {
         13 => 'av01',
