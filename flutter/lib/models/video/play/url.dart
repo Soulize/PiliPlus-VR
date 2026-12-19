@@ -56,6 +56,19 @@ class PlayUrlModel {
   String? curLanguage;
   Language? language;
   List<SegmentItemModel>? clipInfoList;
+  TrialInfo? trialInfo;
+
+  /// 官方免费高清画质试看信息判断（不涉及任何会员权益绕过）
+  bool isTrialQuality(int? qualityCode) {
+    if (qualityCode == null) return false;
+    final info = trialInfo;
+    if (info != null &&
+        info.trialAble &&
+        info.trialQualityType == qualityCode) {
+      return true;
+    }
+    return false;
+  }
 
   @pragma('vm:notify-debugger-on-exception')
   int get missingVideoQualityBelowHighest {
@@ -107,6 +120,13 @@ class PlayUrlModel {
     language = json['language'] == null
         ? null
         : Language.fromJson(json['language']);
+    final trialJson =
+        json['qn_trial_info'] ??
+        json['high_definition_trial_info'] ??
+        json['trial_info'];
+    if (trialJson is Map<String, dynamic>) {
+      trialInfo = TrialInfo.fromJson(trialJson);
+    }
     // debug
     // final clipInfoList = [
     //   {
@@ -438,4 +458,46 @@ class Volume {
       measuredLra != 0 ||
       measuredTp != 0 ||
       measuredThreshold != 0;
+}
+
+/// 对应 B 站官方 QnTrialInfo / HighDefinitionTrialInfo 的免费试看元数据
+class TrialInfo {
+  const TrialInfo({
+    this.trialAble = false,
+    this.remainingTimes = 0,
+    this.start = 0,
+    this.timeLength = 0,
+    this.trialQualityType = 0,
+    this.startToast,
+    this.endToast,
+  });
+
+  final bool trialAble;
+  final int remainingTimes;
+  final int start;
+  final int timeLength;
+  final int trialQualityType;
+  final String? startToast;
+  final String? endToast;
+
+  factory TrialInfo.fromJson(Map<String, dynamic> json) {
+    String? readToast(dynamic raw) {
+      if (raw is String && raw.isNotEmpty) return raw;
+      if (raw is Map<String, dynamic>) {
+        final text = raw['text'];
+        if (text is String && text.isNotEmpty) return text;
+      }
+      return null;
+    }
+
+    return TrialInfo(
+      trialAble: json['trial_able'] == true,
+      remainingTimes: (json['remaining_times'] as num?)?.toInt() ?? 0,
+      start: (json['start'] as num?)?.toInt() ?? 0,
+      timeLength: (json['time_length'] as num?)?.toInt() ?? 0,
+      trialQualityType: (json['trial_quality_type'] as num?)?.toInt() ?? 0,
+      startToast: readToast(json['start_toast']),
+      endToast: readToast(json['end_toast']),
+    );
+  }
 }
