@@ -104,7 +104,14 @@ class PlayUrlModel {
       // 仅合并服务端明确允许试看的画质（或与其同码率候选）
       if (info.trialQualityType > 0 && q != info.trialQualityType) continue;
 
-      if (!formats.any((f) => f.quality == q)) {
+      final codecName = switch (dashVideo.codecid) {
+        13 => 'av01',
+        12 => 'hev1',
+        7 => 'avc1',
+        _ => 'avc1',
+      };
+      final existingFormatIdx = formats.indexWhere((f) => f.quality == q);
+      if (existingFormatIdx == -1) {
         formats.add(
           FormatItem(
             quality: q,
@@ -113,19 +120,20 @@ class PlayUrlModel {
                 ? streamInfo.newDescription
                 : streamInfo.description,
             displayDesc: streamInfo.displayDesc,
+            codecs: [codecName],
           ),
         );
+      } else {
+        final existingFormat = formats[existingFormatIdx];
+        final list = existingFormat.codecs ??= <String>[];
+        if (!list.contains(codecName)) {
+          list.add(codecName);
+        }
       }
       if (!qualities.contains(q)) {
         qualities.add(q);
       }
 
-      final codecName = switch (dashVideo.codecid) {
-        13 => 'av01',
-        12 => 'hev1',
-        7 => 'avc1',
-        _ => null,
-      };
       addedVideos.add(
         VideoItem(
           id: q,
