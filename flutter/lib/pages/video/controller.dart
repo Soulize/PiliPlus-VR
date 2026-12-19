@@ -15,6 +15,7 @@ import 'package:PiliPlus/http/fav.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/user.dart';
+import 'package:PiliPlus/grpc/video.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/action_type.dart';
@@ -913,7 +914,22 @@ class VideoDetailController extends GetxController
 
     if (result case Success(:final response)) {
       data = response;
-      if (data.dash != null) await _supplementVideoQualities();
+      if (data.dash != null) {
+        await _supplementVideoQualities();
+        if (isLoginVideo && isUgc && !Accounts.isVideoVip) {
+          final trialRes = await VideoGrpc.playViewUnite(
+            aid: aid,
+            bvid: bvid,
+            cid: cid.value,
+            qn: VideoQuality.super4K.code,
+            fourk: true,
+            isNeedTrial: true,
+          );
+          if (trialRes case Success(:final response)) {
+            data.mergeTrialFromPlayViewUnite(response);
+          }
+        }
+      }
 
       languages.value = data.language?.items;
       currLang.value = data.curLanguage;

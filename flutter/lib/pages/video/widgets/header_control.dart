@@ -953,6 +953,11 @@ class HeaderControlState extends State<HeaderControl>
                   itemBuilder: (context, index) {
                     final item = videoFormat[index];
                     final isCurr = currentVideoQa.code == item.quality;
+                    final isAvailable = availableQa.contains(item.quality);
+                    final isServerTrial = videoInfo.isTrialQuality(
+                      item.quality,
+                    );
+                    final trialLabel = isCurr ? '试看中' : '可试看';
                     return ListTile(
                       dense: true,
                       onTap: () async {
@@ -979,12 +984,41 @@ class HeaderControlState extends State<HeaderControl>
                           );
                         }
                       },
-                      // 可能包含会员解锁画质
-                      enabled: availableQa.contains(item.quality),
+                      // 可能包含会员解锁画质或官方免费试看画质（含登录后 4K 试看）
+                      enabled: isAvailable,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 20,
                       ),
-                      title: Text(item.newDesc!),
+                      title: Row(
+                        spacing: 6,
+                        children: [
+                          Text(item.newDesc!),
+                          if (isServerTrial)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isCurr
+                                    ? theme.colorScheme.primaryContainer
+                                    : theme.colorScheme.secondaryContainer,
+                                borderRadius: const BorderRadius.all(
+                                  Radius.circular(4),
+                                ),
+                              ),
+                              child: Text(
+                                trialLabel,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: isCurr
+                                      ? theme.colorScheme.onPrimaryContainer
+                                      : theme.colorScheme.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                       trailing: isCurr
                           ? Icon(
                               Icons.done,
