@@ -62,10 +62,8 @@ class PlayViewUniteReq extends $pb.GeneratedMessage {
     ..aOS(8, _omitFieldNames ? '' : 'fromScene')
     ..hasRequiredFields = false;
 
-  @$core.override
   PlayViewUniteReq clone() => deepCopy();
 
-  @$core.override
   PlayViewUniteReq copyWith(void Function(PlayViewUniteReq) updates) =>
       super.copyWith((message) => updates(message as PlayViewUniteReq))
           as PlayViewUniteReq;
@@ -73,7 +71,7 @@ class PlayViewUniteReq extends $pb.GeneratedMessage {
   @$core.override
   $pb.BuilderInfo get info_ => _i;
 
-  @$pb.pragma('dart2js:noInline')
+  @$core.pragma('dart2js:noInline')
   static PlayViewUniteReq create() => PlayViewUniteReq._();
   static $pb.GeneratedMessage $_createMessage() => PlayViewUniteReq._();
   @$core.override
@@ -197,10 +195,8 @@ class PlayViewUniteReply extends $pb.GeneratedMessage {
         subBuilder: $ps.VideoCtrl.$_createMessage)
     ..hasRequiredFields = false;
 
-  @$core.override
   PlayViewUniteReply clone() => deepCopy();
 
-  @$core.override
   PlayViewUniteReply copyWith(void Function(PlayViewUniteReply) updates) =>
       super.copyWith((message) => updates(message as PlayViewUniteReply))
           as PlayViewUniteReply;
@@ -208,7 +204,7 @@ class PlayViewUniteReply extends $pb.GeneratedMessage {
   @$core.override
   $pb.BuilderInfo get info_ => _i;
 
-  @$pb.pragma('dart2js:noInline')
+  @$core.pragma('dart2js:noInline')
   static PlayViewUniteReply create() => PlayViewUniteReply._();
   static $pb.GeneratedMessage $_createMessage() => PlayViewUniteReply._();
   @$core.override
