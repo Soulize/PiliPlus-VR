@@ -780,7 +780,11 @@ class HeaderControlState extends State<HeaderControl>
                     dense: true,
                     title: const Text('播放信息', style: titleStyle),
                     leading: const Icon(Icons.info_outline, size: 20),
-                    onTap: () => showPlayerInfo(context, player: player),
+                    onTap: () => showPlayerInfo(
+                      context,
+                      player: player,
+                      grpc4kStatus: videoInfo.grpc4kStatus,
+                    ),
                   ),
                 ListTile(
                   dense: true,
@@ -806,6 +810,7 @@ class HeaderControlState extends State<HeaderControl>
   static void showPlayerInfo(
     BuildContext context, {
     required NativePlayer player,
+    String? grpc4kStatus,
   }) {
     final hwdec = player.getProperty('hwdec-current');
     final volume = player.getProperty('volume');
@@ -824,6 +829,13 @@ class HeaderControlState extends State<HeaderControl>
               child: SingleChildScrollView(
                 child: Column(
                   children: [
+                    if (grpc4kStatus != null)
+                      ListTile(
+                        dense: true,
+                        title: const Text('4K 试看'),
+                        subtitle: Text(grpc4kStatus),
+                        onTap: () => Utils.copyText(grpc4kStatus),
+                      ),
                     ListTile(
                       dense: true,
                       title: const Text("Resolution"),

@@ -15,6 +15,7 @@ import 'package:PiliPlus/http/fav.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/user.dart';
+import 'package:PiliPlus/grpc/video.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/action_type.dart';
@@ -691,6 +692,11 @@ class VideoDetailController extends GetxController
     return bestVideo ?? videoList.first;
   }
 
+  String _videoSourceFor(VideoItem video) =>
+      data.usesGrpcTrialStream(video.id)
+      ? video.playUrls.first
+      : VideoUtils.getCdnUrl(video.playUrls);
+
   /// 更新画质、音质
   void updatePlayer() {
     final currentVideoQa = this.currentVideoQa.value;
@@ -702,7 +708,7 @@ class VideoDetailController extends GetxController
       ..buffered.value = 0;
 
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
-    videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+    videoUrl = _videoSourceFor(firstVideo);
 
     /// 根据currentAudioQa 重新设置audioUrl
     if (currentAudioQa != null) {
@@ -741,7 +747,7 @@ class VideoDetailController extends GetxController
           if (dashVideos != null && dashVideos.isNotEmpty) {
             if (!dashVideos.any((v) => v.id == q)) continue;
             final v = findVideoByQa(q);
-            final vUrl = VideoUtils.getCdnUrl(v.playUrls);
+            final vUrl = _videoSourceFor(v);
             final aUrl = audioUrl ?? '';
             final edl = aUrl.isNotEmpty
                 ? 'edl://!no_chapters;%${vUrl.length}%$vUrl;!new_stream;!no_chapters;%${aUrl.length}%$aUrl'
@@ -845,48 +851,27 @@ class VideoDetailController extends GetxController
     queryVideoUrl(fromReset: true);
   }
 
-  Future<LoadingState<PlayUrlModel>> _getVideoUrl(
-    int quality, {
-    bool? tryLook,
-  }) {
+  Future<LoadingState<PlayUrlModel>> _getVideoUrl(int quality) {
     return VideoHttp.videoUrl(
       cid: cid.value,
       bvid: bvid,
       qn: quality,
       epid: epId,
       seasonId: seasonId,
-      tryLook: tryLook ?? plPlayerController.tryLook,
+      tryLook: plPlayerController.tryLook,
       videoType: _actualVideoType ?? videoType,
       language: currLang.value,
       voiceBalance: plPlayerController.enableAudioNormalization,
     );
   }
 
-  Future<bool> _supplementVideoQualities({
-    required bool useOrdinary4k,
-    required bool Function() stillCurrent,
-  }) async {
-    final model = data;
-    final quality4k = VideoQuality.super4K.code;
-    if (useOrdinary4k) model.restore4kFormat();
-    final quality = model.missingVideoQualityBelowHighest;
-    if (useOrdinary4k && model.needsExplicit4kRequest) {
-      final result = await _getVideoUrl(quality4k, tryLook: false);
-      if (!stillCurrent()) return false;
-      if (result case Success(:final response)) {
-        model.mergeExplicit4k(response);
-      }
-    }
-
-    if (quality == -1 || (useOrdinary4k && quality == quality4k)) {
-      return true;
-    }
+  Future<void> _supplementVideoQualities() async {
+    final quality = data.missingVideoQualityBelowHighest;
+    if (quality == -1) return;
     final result = await _getVideoUrl(quality);
-    if (!stillCurrent()) return false;
     if (result case Success(:final response)) {
-      model.dash!.video!.merge(response.dash?.video);
+      data.dash!.video!.merge(response.dash?.video);
     }
-    return true;
   }
 
   Volume? volume;
@@ -930,32 +915,53 @@ class VideoDetailController extends GetxController
       preferCodecs = isWiFi ? Pref.preferCodecs : Pref.preferCodecsCellular;
     }
 
-    final requestedBvid = bvid;
-    final requestedCid = cid.value;
-    final requestedAccount = Accounts.video;
-    final requestedLanguage = currLang.value;
+    final playAccount = Accounts.video;
+    final queryAid = aid;
+    final queryBvid = bvid;
+    final queryCid = cid.value;
+    final queryLanguage = currLang.value;
     bool stillCurrent() =>
         !isClosed &&
-        identical(Accounts.video, requestedAccount) &&
-        bvid == requestedBvid &&
-        cid.value == requestedCid &&
-        currLang.value == requestedLanguage;
+        identical(Accounts.video, playAccount) &&
+        aid == queryAid &&
+        bvid == queryBvid &&
+        cid.value == queryCid &&
+        currLang.value == queryLanguage;
 
-    final useOrdinary4k = isUgc && epId == null && requestedAccount.isLogin;
-    final result = await _getVideoUrl(
-      VideoQuality.hdrVivid.code,
-      tryLook: useOrdinary4k ? false : null,
-    );
+    final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
     if (!stillCurrent()) return;
 
     if (result case Success(:final response)) {
       data = response;
-      if (data.dash != null &&
-          !await _supplementVideoQualities(
-            useOrdinary4k: useOrdinary4k,
-            stillCurrent: stillCurrent,
-          )) {
-        return;
+      if (data.dash != null) {
+        await _supplementVideoQualities();
+        if (!stillCurrent()) return;
+        if (isUgc && playAccount.isLogin && !data.hasPlayable4k) {
+          if (playAccount.accessKey?.isNotEmpty != true) {
+            data.grpc4kStatus = '当前播放账号缺少 App 登录凭据';
+          } else {
+            final trialRes = await VideoGrpc.playViewUnite(
+              aid: queryAid,
+              bvid: queryBvid,
+              cid: queryCid,
+              qn: VideoQuality.super4K.code,
+              fourk: true,
+              isNeedTrial: true,
+            );
+            if (!stillCurrent()) return;
+            data.grpc4kStatus = switch (trialRes) {
+              Success(:final response) => data
+                  .mergeTrialFromPlayViewUnite(
+                    response,
+                    aid: queryAid,
+                    cid: queryCid,
+                  )
+                  .description,
+              Error(:final code) when code != null => 'gRPC 请求未成功（$code）',
+              _ => 'gRPC 请求未成功',
+            };
+          }
+        }
       }
 
       languages.value = data.language?.items;
@@ -986,7 +992,7 @@ class VideoDetailController extends GetxController
         );
       }
       final dash = data.dash;
-      if (dash == null || dash.video?.isNotEmpty != true) {
+      if (dash == null) {
         if (data.durl case final durl?) {
           // it will cause all files to be opened simultaneously
           if (durl.length > 1) {
@@ -1048,7 +1054,7 @@ class VideoDetailController extends GetxController
       currentDecodeFormats = targetDecode;
       currentVideoQa.value = VideoQuality.fromCode(targetQuality);
       _setVideoHeight();
-      videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+      videoUrl = _videoSourceFor(firstVideo);
 
       AudioItem? firstAudio;
       final audioList = dash.audio;

@@ -1,9 +1,24 @@
 import 'dart:math' show max, min;
 
+import 'package:PiliPlus/grpc/bilibili/app/playerunite/v1.pb.dart'
+    show PlayViewUniteReply;
+import 'package:PiliPlus/grpc/bilibili/playershared.pb.dart'
+    show BizType, DashVideo, DrmTechType, PlayErr, QnTrialInfo, Stream_Content;
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
+
+enum Trial4kResult {
+  available('服务端已下发可播放的 4K 试看流'),
+  notGranted('服务端未明确授予本次 4K 试看'),
+  restricted('服务端回复含试看限制'),
+  noStream('服务端已授予 4K 试看，但未提供可播放的 DASH 流');
+
+  const Trial4kResult(this.description);
+
+  final String description;
+}
 
 class PlayUrlModel {
   PlayUrlModel({
@@ -59,6 +74,8 @@ class PlayUrlModel {
   TrialInfo? trialInfo;
 
   static final _quality4k = VideoQuality.super4K.code;
+  bool _usesGrpcTrial4k = false;
+  String? grpc4kStatus;
 
   bool isTrialQuality(int? qualityCode) {
     final info = trialInfo;
@@ -68,84 +85,129 @@ class PlayUrlModel {
         info.trialQualityType == qualityCode;
   }
 
-  bool get _canUse4kInOrdinaryPlayback {
-    if (acceptDesc?.contains('试看') == true) return false;
-    final info = trialInfo;
-    return info == null ||
-        (isTrialQuality(_quality4k) &&
-            info.remainingTimes == null &&
-            info.start == null &&
-            info.timeLength == null);
+  bool usesGrpcTrialStream(int qualityCode) =>
+      _usesGrpcTrial4k && qualityCode == _quality4k;
+
+  static bool _isPlaybackUrl(String url) {
+    final parsed = Uri.tryParse(url);
+    return parsed != null &&
+        (parsed.scheme == 'https' || parsed.scheme == 'http') &&
+        parsed.host.isNotEmpty &&
+        parsed.userInfo.isEmpty;
   }
 
-  static bool _hasPlayableStream(VideoItem video) =>
-      video.playUrls.any((url) => url.trim().isNotEmpty) &&
-      video.codecs?.isNotEmpty == true;
+  bool get hasPlayable4k => dash?.video?.any(
+    (video) =>
+        video.id == _quality4k &&
+        video.codecs?.isNotEmpty == true &&
+        video.playUrls.any(_isPlaybackUrl),
+  ) ?? false;
 
-  Iterable<VideoItem> get _playable4k => (dash?.video ?? const <VideoItem>[])
-      .where((video) => video.id == _quality4k && _hasPlayableStream(video));
+  /// 仅把服务器明确许可且可用的 4K 试看流加入当前视频的画质菜单。
+  Trial4kResult mergeTrialFromPlayViewUnite(
+    PlayViewUniteReply reply, {
+    required int aid,
+    required int cid,
+  }) {
+    if (!reply.hasQnTrialInfo()) return Trial4kResult.notGranted;
+    final trial = reply.qnTrialInfo;
+    if (!trial.trialAble || trial.trialQualityType != _quality4k) {
+      return Trial4kResult.notGranted;
+    }
+    final info = TrialInfo.fromQnTrialInfo(trial);
+    final arc = reply.playArc;
+    final replyAid = arc.aid.toInt();
+    final replyCid = arc.cid.toInt();
+    if ((replyAid > 0 && replyAid != aid) ||
+        (replyCid > 0 && replyCid != cid)) {
+      return Trial4kResult.notGranted;
+    }
+    // 现有 Flutter 和 VR 普通切档不能执行单独的试看次数或区间。
+    if (info.remainingTimes != null ||
+        (info.start ?? 0) > 0 ||
+        (info.timeLength ?? 0) > 0 ||
+        arc.isPreview ||
+        arc.drmTechType != DrmTechType.UNKNOWN_DRM ||
+        (arc.videoType != BizType.BIZ_TYPE_UNKNOWN &&
+            arc.videoType != BizType.BIZ_TYPE_UGC) ||
+        acceptDesc?.contains('试看') == true) {
+      return Trial4kResult.restricted;
+    }
 
-  bool get _advertises4k =>
-      quality == _quality4k ||
-      acceptQuality?.contains(_quality4k) == true ||
-      supportFormats?.any((format) => format.quality == _quality4k) == true;
+    final target = dash?.video;
+    if (!reply.hasVodInfo() || target == null) return Trial4kResult.noStream;
+    final videos = <VideoItem>[];
+    final quality = VideoQuality.super4K;
+    for (final stream in reply.vodInfo.streamList) {
+      if (!stream.hasStreamInfo()) continue;
+      final metadata = stream.streamInfo;
+      if (metadata.quality != quality.code || metadata.errCode != PlayErr.NoErr) {
+        continue;
+      }
+      final limit = metadata.limit;
+      if (limit.title.isNotEmpty || limit.msg.isNotEmpty || limit.uri.isNotEmpty) {
+        continue;
+      }
 
-  /// 服务器已在普通播放响应列出 4K 时，允许用相同账号请求这个档位。
-  bool get needsExplicit4kRequest =>
-      dash?.video?.isNotEmpty == true &&
-      _canUse4kInOrdinaryPlayback &&
-      _advertises4k &&
-      _playable4k.isEmpty;
-
-  /// 有些 DASH 响应提供流但缺少画质说明。补齐两种播放器共用的说明。
-  void restore4kFormat() {
-    dash?.video?.removeWhere(
-      (video) => video.id == _quality4k && !_hasPlayableStream(video),
-    );
-    if (!_canUse4kInOrdinaryPlayback || !_advertises4k) return;
-    final streams = _playable4k.toList();
-    if (streams.isEmpty) return;
+      final Iterable<DashVideo> tracks = switch (stream.whichContent()) {
+        Stream_Content.dashVideo => [stream.dashVideo],
+        Stream_Content.multiDashVideo => stream.multiDashVideo.dashVideos,
+        _ => const [],
+      };
+      for (final track in tracks) {
+        if (track.widevinePssh.isNotEmpty || track.bilidrmUri.isNotEmpty) {
+          continue;
+        }
+        final codec = switch (track.codecid) {
+          13 => 'av01',
+          12 => 'hev1',
+          7 => 'avc1',
+          _ => null,
+        };
+        if (codec == null) continue;
+        final urls = [track.baseUrl, ...track.backupUrl]
+            .where(_isPlaybackUrl)
+            .toList();
+        if (urls.isEmpty) continue;
+        videos.add(
+          VideoItem(
+            id: quality.code,
+            quality: quality,
+            baseUrl: urls.first,
+            backupUrl: urls.skip(1).toList(),
+            bandWidth: track.bandwidth,
+            codecs: codec,
+            width: track.width > 0 ? track.width : null,
+            height: track.height > 0 ? track.height : null,
+            frameRate: track.frameRate.isNotEmpty ? track.frameRate : null,
+            codecid: track.codecid,
+          ),
+        );
+      }
+    }
+    if (videos.isEmpty) return Trial4kResult.noStream;
 
     final formats = supportFormats ??= <FormatItem>[];
-    var format = formats
-        .where((item) => item.quality == _quality4k)
+    final existing = formats
+        .where((format) => format.quality == quality.code)
         .firstOrNull;
-    if (format == null) {
-      format = FormatItem(quality: _quality4k);
-      formats.add(format);
-      formats.sort((a, b) => (b.quality ?? 0).compareTo(a.quality ?? 0));
-    }
-    if (format.newDesc?.trim().isNotEmpty != true) {
-      format.newDesc = VideoQuality.super4K.desc;
-    }
+    final format = existing ?? FormatItem(quality: quality.code);
+    if (existing == null) formats.add(format);
+    if (format.newDesc?.trim().isNotEmpty != true) format.newDesc = quality.desc;
     format.format ??= 'dash';
-    format.codecs = {
-      ...?format.codecs,
-      for (final stream in streams) stream.codecs!,
-    }.toList();
-
+    format.codecs = videos.map((video) => video.codecs!).toSet().toList();
+    formats.sort((a, b) => (b.quality ?? 0).compareTo(a.quality ?? 0));
     final qualities = acceptQuality;
-    if (qualities != null && !qualities.contains(_quality4k)) {
-      qualities.add(_quality4k);
+    if (qualities != null && !qualities.contains(quality.code)) {
+      qualities.add(quality.code);
       qualities.sort((a, b) => b.compareTo(a));
     }
-  }
-
-  /// 仅合并普通接口实际选中并返回的 4K，保留服务端试看信息。
-  void mergeExplicit4k(PlayUrlModel response) {
-    if (!needsExplicit4kRequest ||
-        response.quality != _quality4k ||
-        !response._canUse4kInOrdinaryPlayback) {
-      return;
-    }
-    final streams = response._playable4k.toList();
-    if (streams.isEmpty) return;
-
-    dash!.video!
-      ..removeWhere((video) => video.id == _quality4k)
-      ..merge(streams);
-    trialInfo ??= response.trialInfo;
-    restore4kFormat();
+    target
+      ..removeWhere((video) => video.id == quality.code)
+      ..merge(videos);
+    trialInfo = info;
+    _usesGrpcTrial4k = true;
+    return Trial4kResult.available;
   }
 
   @pragma('vm:notify-debugger-on-exception')
@@ -538,7 +600,7 @@ class Volume {
       measuredThreshold != 0;
 }
 
-/// 普通播放响应里携带的试看信息。未返回的限制字段保留为空。
+/// 保存服务器的试看信息，未返回的字段保留为空。
 class TrialInfo {
   const TrialInfo({
     this.trialAble = false,
@@ -561,6 +623,34 @@ class TrialInfo {
   final String? endToast;
   final String? tipBtnText;
   final String? tipBtnLink;
+
+  factory TrialInfo.fromQnTrialInfo(QnTrialInfo info) {
+    final startText = info.hasStartToast() && info.startToast.text.isNotEmpty
+        ? info.startToast.text
+        : null;
+    final endText = info.hasEndToast() && info.endToast.text.isNotEmpty
+        ? info.endToast.text
+        : null;
+    final btnText =
+        info.hasQualityOpenTipBtn() && info.qualityOpenTipBtn.text.isNotEmpty
+        ? info.qualityOpenTipBtn.text
+        : null;
+    final btnLink =
+        info.hasQualityOpenTipBtn() && info.qualityOpenTipBtn.link.isNotEmpty
+        ? info.qualityOpenTipBtn.link
+        : null;
+    return TrialInfo(
+      trialAble: info.trialAble,
+      remainingTimes: info.hasRemainingTimes() ? info.remainingTimes : null,
+      start: info.hasStart() ? info.start : null,
+      timeLength: info.hasTimeLength() ? info.timeLength : null,
+      trialQualityType: info.trialQualityType,
+      startToast: startText,
+      endToast: endText,
+      tipBtnText: btnText,
+      tipBtnLink: btnLink,
+    );
+  }
 
   factory TrialInfo.fromJson(Map<String, dynamic> json) {
     String? readToast(dynamic raw) {
