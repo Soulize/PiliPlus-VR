@@ -129,8 +129,7 @@ class PlayUrlModel {
         arc.isPreview ||
         arc.drmTechType != DrmTechType.UNKNOWN_DRM ||
         (arc.videoType != BizType.BIZ_TYPE_UNKNOWN &&
-            arc.videoType != BizType.BIZ_TYPE_UGC) ||
-        acceptDesc?.contains('试看') == true) {
+            arc.videoType != BizType.BIZ_TYPE_UGC)) {
       return Trial4kResult.restricted;
     }
 
