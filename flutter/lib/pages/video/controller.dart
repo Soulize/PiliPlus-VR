@@ -737,25 +737,25 @@ class VideoDetailController extends GetxController
       final curCode = currentVideoQa.value?.code ?? 0;
       final sb = StringBuffer();
       sb.writeln('#cid=${cid.value}\tcurrent=$curCode\ttitle=$safeTitle');
-      final formats = data.supportFormats;
-      final dashVideos = data.dash?.video;
-      if (formats != null && formats.isNotEmpty) {
-        final seen = <int>{};
-        for (final f in formats) {
-          final q = f.quality;
-          if (q == null || !seen.add(q)) continue;
-          if (dashVideos != null && dashVideos.isNotEmpty) {
-            if (!dashVideos.any((v) => v.id == q)) continue;
-            final v = findVideoByQa(q);
-            final vUrl = _videoSourceFor(v);
-            final aUrl = audioUrl ?? '';
-            final edl = aUrl.isNotEmpty
-                ? 'edl://!no_chapters;%${vUrl.length}%$vUrl;!new_stream;!no_chapters;%${aUrl.length}%$aUrl'
-                : vUrl;
-            final vq = VideoQuality.fromCode(q);
-            sb.writeln('$q\t${vq.shortDesc}\t${vq.desc}\t${v.width ?? 0}\t${v.height ?? 0}\t$edl');
+      final seen = <int>{};
+      for (final format in data.qualityMenuFormats) {
+        final q = format.quality;
+        if (q == null || !seen.add(q)) continue;
+        final vq = VideoQuality.fromCode(q);
+        if (!data.canSelectQuality(q)) {
+          final reason = data.unavailableQualityReason(q);
+          if (reason != null) {
+            sb.writeln('$q\t${vq.shortDesc}\t${vq.desc}\t0\t0\t\t$reason');
           }
+          continue;
         }
+        final v = findVideoByQa(q);
+        final vUrl = _videoSourceFor(v);
+        final aUrl = audioUrl ?? '';
+        final edl = aUrl.isNotEmpty
+            ? 'edl://!no_chapters;%${vUrl.length}%$vUrl;!new_stream;!no_chapters;%${aUrl.length}%$aUrl'
+            : vUrl;
+        sb.writeln('$q\t${vq.shortDesc}\t${vq.desc}\t${v.width ?? 0}\t${v.height ?? 0}\t$edl');
       }
       File('/data/data/com.example.piliplus/files/vr_qualities.tsv')
           .writeAsStringSync(sb.toString(), flush: true);
@@ -870,6 +870,7 @@ class VideoDetailController extends GetxController
     if (quality == -1) return;
     final result = await _getVideoUrl(quality);
     if (result case Success(:final response)) {
+      response.prepare4kQuality();
       data.dash!.video!.merge(response.dash?.video);
     }
   }
@@ -936,27 +937,46 @@ class VideoDetailController extends GetxController
       if (data.dash != null) {
         await _supplementVideoQualities();
         if (!stillCurrent()) return;
-        if (isUgc && playAccount.isLogin && !data.hasPlayable4k) {
-          if (playAccount.accessKey?.isNotEmpty != true) {
-            data.grpc4kStatus = '当前播放账号缺少 App 登录凭据';
-          } else {
-            final trialRes = await VideoGrpc.playViewUnite(
+      }
+      data.prepare4kQuality();
+      if (isUgc && playAccount.isLogin && !data.hasPlayable4k) {
+        if (playAccount.accessKey?.isNotEmpty != true) {
+          data.grpc4kStatus = '当前播放账号缺少 App 登录凭据';
+        } else {
+          final trialRes = await VideoGrpc.playViewUnite(
+            aid: queryAid,
+            bvid: queryBvid,
+            cid: queryCid,
+            qn: VideoQuality.super4K.code,
+            fourk: true,
+            isNeedTrial: true,
+            voiceBalance: plPlayerController.enableAudioNormalization,
+            preferCodecs: preferCodecs,
+          );
+          if (!stillCurrent()) return;
+          if (trialRes case Success(:final response)) {
+            final result = data.mergeTrialFromPlayViewUnite(
+              response,
               aid: queryAid,
-              bvid: queryBvid,
               cid: queryCid,
-              qn: VideoQuality.super4K.code,
-              fourk: true,
-              isNeedTrial: true,
             );
-            if (!stillCurrent()) return;
+            final vod = response.vodInfo;
+            final qualityCodes = vod.streamList
+                .map((stream) => stream.streamInfo.quality)
+                .where((quality) => quality > 0)
+                .toSet()
+                .toList()
+              ..sort((a, b) => b.compareTo(a));
+            final trial = response.qnTrialInfo;
+            data.grpc4kStatus = [
+              result.description,
+              if (vod.quality > 0) '当前档 ${vod.quality}',
+              if (qualityCodes.isNotEmpty) '档位 ${qualityCodes.join('/')}',
+              if (trial.trialQualityType > 0)
+                '试看档 ${trial.trialQualityType}（${trial.trialAble ? '允许' : '未允许'}）',
+            ].join(' · ');
+          } else {
             data.grpc4kStatus = switch (trialRes) {
-              Success(:final response) => data
-                  .mergeTrialFromPlayViewUnite(
-                    response,
-                    aid: queryAid,
-                    cid: queryCid,
-                  )
-                  .description,
               Error(:final code) when code != null => 'gRPC 请求未成功（$code）',
               _ => 'gRPC 请求未成功',
             };
@@ -992,7 +1012,7 @@ class VideoDetailController extends GetxController
         );
       }
       final dash = data.dash;
-      if (dash == null) {
+      if (dash == null || dash.video?.isNotEmpty != true) {
         if (data.durl case final durl?) {
           // it will cause all files to be opened simultaneously
           if (durl.length > 1) {

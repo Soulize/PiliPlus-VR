@@ -783,11 +783,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
             return const SizedBox.shrink();
           }
           final PlayUrlModel videoInfo = videoDetailController.data;
-          if (videoInfo.dash == null) {
-            return const SizedBox.shrink();
-          }
-          final videoFormat = videoInfo.supportFormats!;
-          final availableQa = videoInfo.dash!.video!.availableVideoQualities;
+          final videoFormat = videoInfo.qualityMenuFormats;
+          if (videoFormat.isEmpty) return const SizedBox.shrink();
           return PopupMenuButton<int>(
             tooltip: '画质',
             requestFocus: false,
@@ -798,14 +795,19 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                 videoFormat.length,
                 (index) {
                   final item = videoFormat[index];
-                  final enabled = availableQa.contains(item.quality);
+                  final enabled = videoInfo.canSelectQuality(item.quality);
+                  final reason = videoInfo.unavailableQualityReason(
+                    item.quality,
+                  );
+                  final title =
+                      item.newDesc ?? VideoQuality.fromCode(item.quality ?? 0).desc;
                   return PopupMenuItem<int>(
                     enabled: enabled,
                     height: 35,
                     padding: const EdgeInsets.only(left: 15, right: 10),
                     value: item.quality,
                     onTap: () async {
-                      if (currentVideoQa.code == item.quality) {
+                      if (!enabled || currentVideoQa.code == item.quality) {
                         return;
                       }
                       final int quality = item.quality!;
@@ -828,7 +830,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                       }
                     },
                     child: Text(
-                      item.newDesc ?? item.quality.toString(),
+                      reason == null ? title : '$title · $reason',
                       style: enabled
                           ? const TextStyle(color: Colors.white, fontSize: 13)
                           : const TextStyle(

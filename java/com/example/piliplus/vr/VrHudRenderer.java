@@ -30,6 +30,7 @@ public final class VrHudRenderer {
     public static final int HUD_H = 640;
     public static final int SETTINGS_W = 1024;
     public static final int SETTINGS_H = 440;
+    static final int MAX_QUALITY_OPTIONS = 6;
 
     public static final class QualityOption {
         public final int code;
@@ -38,14 +39,26 @@ public final class VrHudRenderer {
         public final int width;
         public final int height;
         public final String edlUri;
+        public final String unavailableReason;
 
-        public QualityOption(int code, String shortDesc, String fullDesc, int width, int height, String edlUri) {
+        QualityOption(int code, String shortDesc, String fullDesc, int width, int height,
+                      String edlUri, String unavailableReason) {
             this.code = code;
             this.shortDesc = shortDesc;
             this.fullDesc = fullDesc;
             this.width = width;
             this.height = height;
             this.edlUri = edlUri;
+            this.unavailableReason = unavailableReason;
+        }
+
+        boolean isSelectable() {
+            return !edlUri.isEmpty() && unavailableReason.isEmpty();
+        }
+
+        String menuLabel() {
+            return isSelectable() ? shortDesc :
+                    shortDesc + " · " + (unavailableReason.isEmpty() ? "不可用" : unavailableReason);
         }
     }
 
@@ -744,7 +757,7 @@ public final class VrHudRenderer {
                 float cy = TAB0_Y0 + r * TAB0_STEP;
                 drawRowLabel(c, rowLabels[r], SET_INNER_L, cy);
                 if (r == 0) {
-                    int count = (qualities != null) ? Math.min(6, qualities.size()) : 0;
+                    int count = (qualities != null) ? Math.min(MAX_QUALITY_OPTIONS, qualities.size()) : 0;
                     if (count == 0) {
                         drawRowPills(c, cy, new String[]{"\u81ea\u52a8 (\u5f53\u524d\u539f\u753b)"}, 0, 40f, 11.5f);
                     } else {
@@ -752,9 +765,9 @@ public final class VrHudRenderer {
                         int sel = -1;
                         for (int i = 0; i < count; i++) {
                             QualityOption q = qualities.get(i);
-                            labels[i] = q.shortDesc;
-                            if (q.code == currentQualityCode
-                                    || (currentQualityCode == 0 && i == 0)) sel = i;
+                            labels[i] = q.menuLabel();
+                            if (q.isSelectable() && (q.code == currentQualityCode
+                                    || (currentQualityCode == 0 && i == 0))) sel = i;
                         }
                         drawRowPills(c, cy, labels, sel, 40f, 11.5f);
                     }
@@ -1009,7 +1022,7 @@ public final class VrHudRenderer {
             }
             int idx;
             if (row == 0) {
-                int count = (qualities != null) ? Math.min(6, qualities.size()) : 0;
+                int count = (qualities != null) ? Math.min(MAX_QUALITY_OPTIONS, qualities.size()) : 0;
                 idx = count > 0 ? pickRowPill(px, count) : -1;
                 if (idx >= 0) { activity.selectVideoQuality(qualities.get(idx)); return true; }
             } else if (row == 1) {

@@ -1638,8 +1638,12 @@ public final class VrPlayerActivity extends Activity implements Runnable {
 
     public void selectVideoQuality(final VrHudRenderer.QualityOption opt) {
         if (opt == null || isLivePlayback()) return;
+        if (!opt.isSelectable()) {
+            showVrOsd(opt.menuLabel());
+            return;
+        }
         final long handle = VrState.mpvHandle;
-        if (handle == 0 || opt.edlUri == null || opt.edlUri.isEmpty()) return;
+        if (handle == 0) return;
         try {
             final long now = SystemClock.uptimeMillis();
             String posStr = MpvBridge.getProp(handle, "time-pos");
@@ -1747,7 +1751,7 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                         if (currentQualityCode == 127) currentWas8k = true;
                         continue;
                     }
-                    String[] parts = line.split("\t", 6);
+                    String[] parts = line.split("\t", 7);
                     if (parts.length >= 6) {
                         try {
                             int code = Integer.parseInt(parts[0].trim());
@@ -1756,17 +1760,21 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                             int w = Integer.parseInt(parts[3].trim());
                             int h = Integer.parseInt(parts[4].trim());
                             String edl = parts[5].trim();
+                            String unavailableReason = parts.length > 6 ? parts[6].trim() : "";
                             boolean is8k = (code == 127)
                                     || Math.max(w, h) > 4096
                                     || sDesc.toUpperCase(Locale.ENGLISH).contains("8K")
                                     || fDesc.toUpperCase(Locale.ENGLISH).contains("8K");
                             if (is8k) {
                                 if (code == currentQualityCode) currentWas8k = true;
-                                continue;
+                                if (code != 120) continue;
+                                edl = "";
+                                if (unavailableReason.isEmpty()) unavailableReason = "超出分辨率限制";
                             }
-                            VrHudRenderer.QualityOption opt = new VrHudRenderer.QualityOption(code, sDesc, fDesc, w, h, edl);
+                            VrHudRenderer.QualityOption opt = new VrHudRenderer.QualityOption(
+                                    code, sDesc, fDesc, w, h, edl, unavailableReason);
                             parsed.add(opt);
-                            if (edl != null && !edl.isEmpty()) {
+                            if (opt.isSelectable()) {
                                 int optEdge = Math.max(w, h);
                                 int bestEdge = (best4k != null) ? Math.max(best4k.width, best4k.height) : -1;
                                 if (best4k == null
@@ -1777,6 +1785,14 @@ public final class VrPlayerActivity extends Activity implements Runnable {
                             }
                         } catch (Throwable ignored) {}
                     }
+                }
+            }
+            // Keep the server's 4K entry visible even when the settings row is full.
+            final int visibleCount = VrHudRenderer.MAX_QUALITY_OPTIONS;
+            for (int i = visibleCount; i < parsed.size(); i++) {
+                if (parsed.get(i).code == 120) {
+                    parsed.add(visibleCount - 1, parsed.remove(i));
+                    break;
                 }
             }
             qualityOptions.clear();

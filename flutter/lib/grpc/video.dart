@@ -1,9 +1,10 @@
 import 'package:PiliPlus/grpc/bilibili/app/playerunite/v1.pb.dart';
 import 'package:PiliPlus/grpc/bilibili/playershared.pb.dart'
-    show QnTrialInfo, VideoVod;
+    show CodeType, QnTrialInfo, VideoVod;
 import 'package:PiliPlus/grpc/grpc_req.dart';
 import 'package:PiliPlus/grpc/url.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:fixnum/fixnum.dart';
 
 abstract final class VideoGrpc {
@@ -17,9 +18,22 @@ abstract final class VideoGrpc {
     int fnval = 4048,
     bool fourk = true,
     bool isNeedTrial = true,
+    bool voiceBalance = false,
+    List<VideoDecodeFormatType> preferCodecs = const [],
     String spmid = 'main.ugc-video-detail.0.0',
     String fromSpmid = 'main.recommend.0.0',
   }) {
+    final preferredCodec = preferCodecs
+        .map(
+          (codec) => switch (codec) {
+            VideoDecodeFormatType.AVC => CodeType.CODE264,
+            VideoDecodeFormatType.HEVC => CodeType.CODE265,
+            VideoDecodeFormatType.AV1 => CodeType.CODEAV1,
+            VideoDecodeFormatType.DVH1 => null,
+          },
+        )
+        .nonNulls
+        .firstOrNull;
     return GrpcReq.request(
       GrpcUrl.playViewUnite,
       PlayViewUniteReq(
@@ -29,7 +43,11 @@ abstract final class VideoGrpc {
           qn: Int64(qn),
           fnver: 0,
           fnval: fnval,
+          download: 0,
+          forceHost: 2, // 使用 HTTPS，和其他正常播放请求一致。
           fourk: fourk,
+          preferCodecType: preferredCodec,
+          voiceBalance: voiceBalance ? Int64.ONE : Int64.ZERO,
           isNeedTrial: isNeedTrial,
         ),
         bvid: bvid,
@@ -37,6 +55,7 @@ abstract final class VideoGrpc {
         fromSpmid: fromSpmid,
       ),
       PlayViewUniteReply.fromBuffer,
+      includeTransportCode: true,
     );
   }
 
