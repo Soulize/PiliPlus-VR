@@ -954,9 +954,8 @@ class HeaderControlState extends State<HeaderControl>
                     final item = videoFormat[index];
                     final isCurr = currentVideoQa.code == item.quality;
                     final isAvailable = availableQa.contains(item.quality);
-                    final isServerTrial = videoInfo.isTrialQuality(
-                      item.quality,
-                    );
+                    final isServerTrial =
+                        isAvailable && videoInfo.isTrialQuality(item.quality);
                     final trialLabel = isCurr ? '试看中' : '可试看';
                     return ListTile(
                       dense: true,

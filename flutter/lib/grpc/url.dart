@@ -64,10 +64,4 @@ abstract final class GrpcUrl {
   // space
   static const space = '/bilibili.app.interface.v1.Space';
   static const searchArchive = '$space/SearchArchive';
-
-  // playurl / playerunite (official logged-in HD/4K trial metadata)
-  static const playViewUnite =
-      '/bilibili.app.playerunite.v1.Player/PlayViewUnite';
-  static const pgcPlayView =
-      '/bilibili.pgc.gateway.player.v2.PlayURL/PlayView';
 }

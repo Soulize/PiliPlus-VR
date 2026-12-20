@@ -1,8 +1,5 @@
 import 'dart:math' show max, min;
 
-import 'package:PiliPlus/grpc/bilibili/app/playerunite/v1.pb.dart'
-    show PlayViewUniteReply;
-import 'package:PiliPlus/grpc/bilibili/playershared.pb.dart' show QnTrialInfo;
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
@@ -61,102 +58,94 @@ class PlayUrlModel {
   List<SegmentItemModel>? clipInfoList;
   TrialInfo? trialInfo;
 
-  final Set<int> _trialQualities = {};
+  static final _quality4k = VideoQuality.super4K.code;
 
   bool isTrialQuality(int? qualityCode) {
-    if (qualityCode == null) return false;
     final info = trialInfo;
-    return _trialQualities.contains(qualityCode) ||
-        (info != null &&
-            info.trialAble &&
-            info.trialQualityType == qualityCode);
+    return qualityCode != null &&
+        info != null &&
+        info.trialAble &&
+        info.trialQualityType == qualityCode;
   }
 
-  /// 将有实际播放地址的试看流加入普通 DASH 画质列表，供播放器和 VR 共用。
-  int mergeTrialFromPlayViewUnite(PlayViewUniteReply reply) {
-    if (!reply.hasVodInfo()) return 0;
-    final targetVideos = dash?.video;
-    if (targetVideos == null) {
-      return 0;
-    }
+  bool get _canUse4kInOrdinaryPlayback {
+    if (acceptDesc?.contains('试看') == true) return false;
+    final info = trialInfo;
+    return info == null ||
+        (isTrialQuality(_quality4k) &&
+            info.remainingTimes == null &&
+            info.start == null &&
+            info.timeLength == null);
+  }
+
+  static bool _hasPlayableStream(VideoItem video) =>
+      video.playUrls.any((url) => url.trim().isNotEmpty) &&
+      video.codecs?.isNotEmpty == true;
+
+  Iterable<VideoItem> get _playable4k => (dash?.video ?? const <VideoItem>[])
+      .where((video) => video.id == _quality4k && _hasPlayableStream(video));
+
+  bool get _advertises4k =>
+      quality == _quality4k ||
+      acceptQuality?.contains(_quality4k) == true ||
+      supportFormats?.any((format) => format.quality == _quality4k) == true;
+
+  /// 服务器已在普通播放响应列出 4K 时，允许用相同账号请求这个档位。
+  bool get needsExplicit4kRequest =>
+      dash?.video?.isNotEmpty == true &&
+      _canUse4kInOrdinaryPlayback &&
+      _advertises4k &&
+      _playable4k.isEmpty;
+
+  /// 有些 DASH 响应提供流但缺少画质说明。补齐两种播放器共用的说明。
+  void restore4kFormat() {
+    dash?.video?.removeWhere(
+      (video) => video.id == _quality4k && !_hasPlayableStream(video),
+    );
+    if (!_canUse4kInOrdinaryPlayback || !_advertises4k) return;
+    final streams = _playable4k.toList();
+    if (streams.isEmpty) return;
 
     final formats = supportFormats ??= <FormatItem>[];
-    final qualities = acceptQuality ??= <int>[];
-    // 画质选择只依赖本次返回的 DASH 流，避免沿用 HTTP 响应中的试看次数。
-    trialInfo = null;
-    final originalQualities = targetVideos.availableVideoQualities;
-    final addedVideos = <VideoItem>[];
-
-    for (final stream in reply.vodInfo.streamList) {
-      if (!stream.hasDashVideo() || !stream.hasStreamInfo()) continue;
-      final streamInfo = stream.streamInfo;
-      final dashVideo = stream.dashVideo;
-      final q = streamInfo.quality;
-      if (q <= 0 || dashVideo.baseUrl.isEmpty) continue;
-      if (streamInfo.needVip || streamInfo.vipFree) {
-        _trialQualities.add(q);
-      } else if (originalQualities.contains(q)) {
-        continue;
-      }
-
-      final codecName = switch (dashVideo.codecid) {
-        13 => 'av01',
-        12 => 'hev1',
-        7 => 'avc1',
-        _ => 'avc1',
-      };
-      final existingFormatIdx = formats.indexWhere((f) => f.quality == q);
-      if (existingFormatIdx == -1) {
-        formats.add(
-          FormatItem(
-            quality: q,
-            format: streamInfo.format,
-            newDesc: streamInfo.newDescription.isNotEmpty
-                ? streamInfo.newDescription
-                : streamInfo.description,
-            displayDesc: streamInfo.displayDesc,
-            codecs: [codecName],
-          ),
-        );
-      } else {
-        final existingFormat = formats[existingFormatIdx];
-        final list = existingFormat.codecs ??= <String>[];
-        if (!list.contains(codecName)) {
-          list.add(codecName);
-        }
-      }
-      if (!qualities.contains(q)) {
-        qualities.add(q);
-      }
-
-      addedVideos.add(
-        VideoItem(
-          id: q,
-          baseUrl: dashVideo.baseUrl,
-          backupUrl: dashVideo.backupUrl.isEmpty
-              ? null
-              : dashVideo.backupUrl.toList(),
-          bandWidth: dashVideo.bandwidth,
-          codecs: codecName,
-          width: dashVideo.width > 0 ? dashVideo.width : null,
-          height: dashVideo.height > 0 ? dashVideo.height : null,
-          frameRate: dashVideo.frameRate.isNotEmpty
-              ? dashVideo.frameRate
-              : null,
-          codecid: dashVideo.codecid > 0 ? dashVideo.codecid : null,
-          quality: VideoQuality.fromFormat(q, formats),
-        ),
-      );
+    var format = formats
+        .where((item) => item.quality == _quality4k)
+        .firstOrNull;
+    if (format == null) {
+      format = FormatItem(quality: _quality4k);
+      formats.add(format);
+      formats.sort((a, b) => (b.quality ?? 0).compareTo(a.quality ?? 0));
     }
-
-    if (addedVideos.isEmpty) {
-      return 0;
+    if (format.newDesc?.trim().isNotEmpty != true) {
+      format.newDesc = VideoQuality.super4K.desc;
     }
-    formats.sort((a, b) => (b.quality ?? 0).compareTo(a.quality ?? 0));
-    qualities.sort((a, b) => b.compareTo(a));
-    final previousCount = targetVideos.length;
-    targetVideos.merge(addedVideos);
-    return targetVideos.length - previousCount;
+    format.format ??= 'dash';
+    format.codecs = {
+      ...?format.codecs,
+      for (final stream in streams) stream.codecs!,
+    }.toList();
+
+    final qualities = acceptQuality;
+    if (qualities != null && !qualities.contains(_quality4k)) {
+      qualities.add(_quality4k);
+      qualities.sort((a, b) => b.compareTo(a));
+    }
+  }
+
+  /// 仅合并普通接口实际选中并返回的 4K，保留服务端试看信息。
+  void mergeExplicit4k(PlayUrlModel response) {
+    if (!needsExplicit4kRequest ||
+        response.quality != _quality4k ||
+        !response._canUse4kInOrdinaryPlayback) {
+      return;
+    }
+    final streams = response._playable4k.toList();
+    if (streams.isEmpty) return;
+
+    dash!.video!
+      ..removeWhere((video) => video.id == _quality4k)
+      ..merge(streams);
+    trialInfo ??= response.trialInfo;
+    restore4kFormat();
   }
 
   @pragma('vm:notify-debugger-on-exception')
@@ -549,13 +538,13 @@ class Volume {
       measuredThreshold != 0;
 }
 
-/// 对应 B 站官方 QnTrialInfo / HighDefinitionTrialInfo 的免费试看元数据
+/// 普通播放响应里携带的试看信息。未返回的限制字段保留为空。
 class TrialInfo {
   const TrialInfo({
     this.trialAble = false,
-    this.remainingTimes = 0,
-    this.start = 0,
-    this.timeLength = 0,
+    this.remainingTimes,
+    this.start,
+    this.timeLength,
     this.trialQualityType = 0,
     this.startToast,
     this.endToast,
@@ -564,42 +553,14 @@ class TrialInfo {
   });
 
   final bool trialAble;
-  final int remainingTimes;
-  final int start;
-  final int timeLength;
+  final int? remainingTimes;
+  final int? start;
+  final int? timeLength;
   final int trialQualityType;
   final String? startToast;
   final String? endToast;
   final String? tipBtnText;
   final String? tipBtnLink;
-
-  factory TrialInfo.fromQnTrialInfo(QnTrialInfo info) {
-    final startText = info.hasStartToast() && info.startToast.text.isNotEmpty
-        ? info.startToast.text
-        : null;
-    final endText = info.hasEndToast() && info.endToast.text.isNotEmpty
-        ? info.endToast.text
-        : null;
-    final btnText =
-        info.hasQualityOpenTipBtn() && info.qualityOpenTipBtn.text.isNotEmpty
-        ? info.qualityOpenTipBtn.text
-        : null;
-    final btnLink =
-        info.hasQualityOpenTipBtn() && info.qualityOpenTipBtn.link.isNotEmpty
-        ? info.qualityOpenTipBtn.link
-        : null;
-    return TrialInfo(
-      trialAble: info.trialAble,
-      remainingTimes: info.remainingTimes,
-      start: info.start,
-      timeLength: info.timeLength,
-      trialQualityType: info.trialQualityType,
-      startToast: startText,
-      endToast: endText,
-      tipBtnText: btnText,
-      tipBtnLink: btnLink,
-    );
-  }
 
   factory TrialInfo.fromJson(Map<String, dynamic> json) {
     String? readToast(dynamic raw) {
@@ -614,9 +575,9 @@ class TrialInfo {
     final tipBtn = json['quality_open_tip_btn'];
     return TrialInfo(
       trialAble: json['trial_able'] == true,
-      remainingTimes: (json['remaining_times'] as num?)?.toInt() ?? 0,
-      start: (json['start'] as num?)?.toInt() ?? 0,
-      timeLength: (json['time_length'] as num?)?.toInt() ?? 0,
+      remainingTimes: (json['remaining_times'] as num?)?.toInt(),
+      start: (json['start'] as num?)?.toInt(),
+      timeLength: (json['time_length'] as num?)?.toInt(),
       trialQualityType: (json['trial_quality_type'] as num?)?.toInt() ?? 0,
       startToast: readToast(json['start_toast']),
       endToast: readToast(json['end_toast']),

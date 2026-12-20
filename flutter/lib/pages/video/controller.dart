@@ -15,7 +15,6 @@ import 'package:PiliPlus/http/fav.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/user.dart';
-import 'package:PiliPlus/grpc/video.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/action_type.dart';
@@ -846,27 +845,48 @@ class VideoDetailController extends GetxController
     queryVideoUrl(fromReset: true);
   }
 
-  Future<LoadingState<PlayUrlModel>> _getVideoUrl(int quality) {
+  Future<LoadingState<PlayUrlModel>> _getVideoUrl(
+    int quality, {
+    bool? tryLook,
+  }) {
     return VideoHttp.videoUrl(
       cid: cid.value,
       bvid: bvid,
       qn: quality,
       epid: epId,
       seasonId: seasonId,
-      tryLook: plPlayerController.tryLook,
+      tryLook: tryLook ?? plPlayerController.tryLook,
       videoType: _actualVideoType ?? videoType,
       language: currLang.value,
       voiceBalance: plPlayerController.enableAudioNormalization,
     );
   }
 
-  Future<void> _supplementVideoQualities() async {
-    final quality = data.missingVideoQualityBelowHighest;
-    if (quality == -1) return;
-    final result = await _getVideoUrl(quality);
-    if (result case Success(:final response)) {
-      data.dash!.video!.merge(response.dash?.video);
+  Future<bool> _supplementVideoQualities({
+    required bool useOrdinary4k,
+    required bool Function() stillCurrent,
+  }) async {
+    final model = data;
+    final quality4k = VideoQuality.super4K.code;
+    if (useOrdinary4k) model.restore4kFormat();
+    final quality = model.missingVideoQualityBelowHighest;
+    if (useOrdinary4k && model.needsExplicit4kRequest) {
+      final result = await _getVideoUrl(quality4k, tryLook: false);
+      if (!stillCurrent()) return false;
+      if (result case Success(:final response)) {
+        model.mergeExplicit4k(response);
+      }
     }
+
+    if (quality == -1 || (useOrdinary4k && quality == quality4k)) {
+      return true;
+    }
+    final result = await _getVideoUrl(quality);
+    if (!stillCurrent()) return false;
+    if (result case Success(:final response)) {
+      model.dash!.video!.merge(response.dash?.video);
+    }
+    return true;
   }
 
   Volume? volume;
@@ -910,25 +930,32 @@ class VideoDetailController extends GetxController
       preferCodecs = isWiFi ? Pref.preferCodecs : Pref.preferCodecsCellular;
     }
 
-    final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
+    final requestedBvid = bvid;
+    final requestedCid = cid.value;
+    final requestedAccount = Accounts.video;
+    final requestedLanguage = currLang.value;
+    bool stillCurrent() =>
+        !isClosed &&
+        identical(Accounts.video, requestedAccount) &&
+        bvid == requestedBvid &&
+        cid.value == requestedCid &&
+        currLang.value == requestedLanguage;
+
+    final useOrdinary4k = isUgc && epId == null && requestedAccount.isLogin;
+    final result = await _getVideoUrl(
+      VideoQuality.hdrVivid.code,
+      tryLook: useOrdinary4k ? false : null,
+    );
+    if (!stillCurrent()) return;
 
     if (result case Success(:final response)) {
       data = response;
-      if (data.dash != null) {
-        await _supplementVideoQualities();
-        if (isLoginVideo && isUgc && !Accounts.isVideoVip) {
-          final trialRes = await VideoGrpc.playViewUnite(
-            aid: aid,
-            bvid: bvid,
-            cid: cid.value,
-            qn: VideoQuality.super4K.code,
-            fourk: true,
-            isNeedTrial: true,
-          );
-          if (trialRes case Success(:final response)) {
-            data.mergeTrialFromPlayViewUnite(response);
-          }
-        }
+      if (data.dash != null &&
+          !await _supplementVideoQualities(
+            useOrdinary4k: useOrdinary4k,
+            stillCurrent: stillCurrent,
+          )) {
+        return;
       }
 
       languages.value = data.language?.items;
@@ -959,7 +986,7 @@ class VideoDetailController extends GetxController
         );
       }
       final dash = data.dash;
-      if (dash == null) {
+      if (dash == null || dash.video?.isNotEmpty != true) {
         if (data.durl case final durl?) {
           // it will cause all files to be opened simultaneously
           if (durl.length > 1) {
