@@ -953,6 +953,7 @@ class VideoDetailController extends GetxController
             isNeedTrial: true,
             voiceBalance: plPlayerController.enableAudioNormalization,
             preferCodecs: preferCodecs,
+            fromScene: sourceType == SourceType.normal ? 'normal' : null,
           );
           if (!stillCurrent()) return;
           if (trialRes case Success(:final response)) {

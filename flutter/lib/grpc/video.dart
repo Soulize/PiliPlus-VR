@@ -22,6 +22,7 @@ abstract final class VideoGrpc {
     List<VideoDecodeFormatType> preferCodecs = const [],
     String spmid = 'main.ugc-video-detail.0.0',
     String fromSpmid = 'main.recommend.0.0',
+    String? fromScene,
   }) {
     final preferredCodec = preferCodecs
         .map(
@@ -53,6 +54,7 @@ abstract final class VideoGrpc {
         bvid: bvid,
         spmid: spmid,
         fromSpmid: fromSpmid,
+        fromScene: fromScene,
       ),
       PlayViewUniteReply.fromBuffer,
       includeTransportCode: true,
