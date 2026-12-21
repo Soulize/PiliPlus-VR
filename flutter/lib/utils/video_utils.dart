@@ -2,7 +2,7 @@ import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart'
-    show AudioItem, VideoItem, FormatItem;
+    show AudioItem, BaseItemExt, FormatItem, VideoItem;
 import 'package:PiliPlus/models_new/live/live_room_play_info/codec.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -144,7 +144,11 @@ abstract final class VideoUtils {
     }
 
     if (acceptQuality != null && acceptQuality.isNotEmpty) {
-      return acceptQuality.findTargetMedia((e) => e, preferQuality);
+      final available = videoList.availableVideoQualities;
+      final accepted = acceptQuality.where(available.contains).toList();
+      if (accepted.isNotEmpty) {
+        return accepted.findTargetMedia((e) => e, preferQuality);
+      }
     }
 
     return videoList.findTargetMedia((e) => e.id, preferQuality).quality.code;

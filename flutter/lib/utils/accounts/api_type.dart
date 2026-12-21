@@ -1,4 +1,6 @@
+import 'package:PiliPlus/grpc/url.dart';
 import 'package:PiliPlus/http/api.dart';
+import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 
 abstract final class ApiType {
@@ -96,6 +98,7 @@ abstract final class ApiType {
     // progress
     AccountType.video: {
       Api.ugcUrl,
+      '${HttpString.appBaseUrl}${GrpcUrl.playViewUnite}',
       Api.pgcUrl,
       Api.pugvUrl,
       Api.ogvUrl,

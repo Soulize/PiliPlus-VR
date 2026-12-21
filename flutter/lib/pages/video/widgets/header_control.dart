@@ -780,7 +780,11 @@ class HeaderControlState extends State<HeaderControl>
                     dense: true,
                     title: const Text('播放信息', style: titleStyle),
                     leading: const Icon(Icons.info_outline, size: 20),
-                    onTap: () => showPlayerInfo(context, player: player),
+                    onTap: () => showPlayerInfo(
+                      context,
+                      player: player,
+                      grpc4kStatus: videoInfo.grpc4kStatus,
+                    ),
                   ),
                 ListTile(
                   dense: true,
@@ -806,6 +810,7 @@ class HeaderControlState extends State<HeaderControl>
   static void showPlayerInfo(
     BuildContext context, {
     required NativePlayer player,
+    String? grpc4kStatus,
   }) {
     final hwdec = player.getProperty('hwdec-current');
     final volume = player.getProperty('volume');
@@ -824,6 +829,13 @@ class HeaderControlState extends State<HeaderControl>
               child: SingleChildScrollView(
                 child: Column(
                   children: [
+                    if (grpc4kStatus != null)
+                      ListTile(
+                        dense: true,
+                        title: const Text('4K 试看'),
+                        subtitle: Text(grpc4kStatus),
+                        onTap: () => Utils.copyText(grpc4kStatus),
+                      ),
                     ListTile(
                       dense: true,
                       title: const Text("Resolution"),
@@ -905,15 +917,13 @@ class HeaderControlState extends State<HeaderControl>
 
   /// 选择画质
   void showSetVideoQa() {
-    if (videoInfo.dash == null) {
+    final videoFormat = videoInfo.qualityMenuFormats;
+    if (videoFormat.isEmpty) {
       SmartDialog.showToast('当前视频不支持选择画质');
       return;
     }
     final VideoQuality? currentVideoQa = videoDetailCtr.currentVideoQa.value;
     if (currentVideoQa == null) return;
-
-    final List<FormatItem> videoFormat = videoInfo.supportFormats!;
-    final availableQa = videoInfo.dash!.video!.availableVideoQualities;
 
     showBottomSheet(
       (context, setState) {
@@ -931,7 +941,7 @@ class HeaderControlState extends State<HeaderControl>
                     height: 45,
                     child: GestureDetector(
                       onTap: () => SmartDialog.showToast(
-                        '标灰画质需要bilibili会员（已是会员？请关闭无痕模式）；4k和杜比视界播放效果可能不佳',
+                        '标灰画质当前无法切换。4K 和杜比视界的播放效果取决于设备。',
                       ),
                       child: Row(
                         spacing: 8,
@@ -953,12 +963,19 @@ class HeaderControlState extends State<HeaderControl>
                   itemBuilder: (context, index) {
                     final item = videoFormat[index];
                     final isCurr = currentVideoQa.code == item.quality;
+                    final isAvailable = videoInfo.canSelectQuality(
+                      item.quality,
+                    );
+                    final reason = videoInfo.unavailableQualityReason(
+                      item.quality,
+                    );
+                    final isServerTrial =
+                        isAvailable && videoInfo.isTrialQuality(item.quality);
+                    final trialLabel = isCurr ? '试看中' : '可试看';
                     return ListTile(
                       dense: true,
                       onTap: () async {
-                        if (isCurr) {
-                          return;
-                        }
+                        if (isCurr || !isAvailable) return;
                         Get.back();
                         final int quality = item.quality!;
                         final newQa = VideoQuality.fromCode(quality);
@@ -979,19 +996,52 @@ class HeaderControlState extends State<HeaderControl>
                           );
                         }
                       },
-                      // 可能包含会员解锁画质
-                      enabled: availableQa.contains(item.quality),
+                      // 可能包含会员解锁画质或官方免费试看画质（含登录后 4K 试看）
+                      enabled: isAvailable,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 20,
                       ),
-                      title: Text(item.newDesc!),
-                      trailing: isCurr
+                      title: Row(
+                        spacing: 6,
+                        children: [
+                          Text(
+                            item.newDesc ??
+                                VideoQuality.fromCode(item.quality ?? 0).desc,
+                          ),
+                          if (isServerTrial)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isCurr
+                                    ? theme.colorScheme.primaryContainer
+                                    : theme.colorScheme.secondaryContainer,
+                                borderRadius: const BorderRadius.all(
+                                  Radius.circular(4),
+                                ),
+                              ),
+                              child: Text(
+                                trialLabel,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: isCurr
+                                      ? theme.colorScheme.onPrimaryContainer
+                                      : theme.colorScheme.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      subtitle: reason == null ? null : Text(reason),
+                      trailing: isCurr && isAvailable
                           ? Icon(
                               Icons.done,
                               color: theme.colorScheme.primary,
                             )
                           : Text(
-                              item.format!,
+                              item.format ?? '',
                               style: subTitleStyle,
                             ),
                     );

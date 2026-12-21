@@ -56,6 +56,7 @@ abstract final class GrpcReq {
     GeneratedMessage request,
     T Function(Uint8List) grpcParser, {
     bool isolate = false,
+    bool includeTransportCode = false,
   }) async {
     final response = await Request().post<Uint8List>(
       HttpString.appBaseUrl + url,
@@ -63,11 +64,17 @@ abstract final class GrpcReq {
       options: options,
     );
 
+    final grpcStatus = response.headers.value('Grpc-Status');
+    final httpStatus = response.statusCode;
+    final transportCode = includeTransportCode
+        ? int.tryParse(grpcStatus ?? '') ??
+              (httpStatus != null && httpStatus >= 400 ? httpStatus : null)
+        : null;
     if (response.data case final Map map) {
-      return Error(map['message']);
+      return Error(map['message'], code: transportCode);
     }
 
-    if (response.headers.value('Grpc-Status') == '0') {
+    if (grpcStatus == '0') {
       final data = response.data;
       if (data is Uint8List) {
         return isolate && data.length > _isolateSize
@@ -102,7 +109,7 @@ abstract final class GrpcReq {
             msg = utf8.decode(msgBytes, allowMalformed: true);
           }
         }
-        return Error(msg, code: code);
+        return Error(msg, code: code ?? transportCode);
       } catch (e) {
         return Error(e.toString());
       }

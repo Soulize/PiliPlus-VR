@@ -1,6 +1,9 @@
-name: Build and release Quest 3 APK
+name: Build Quest 3 APK
 
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
     paths:
@@ -14,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: quest3-release-${{ github.ref }}
+  group: quest3-release-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -133,6 +136,7 @@ jobs:
           if-no-files-found: error
 
   release:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     permissions:

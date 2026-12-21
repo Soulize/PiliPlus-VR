@@ -15,6 +15,7 @@ import 'package:PiliPlus/http/fav.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/user.dart';
+import 'package:PiliPlus/grpc/video.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/action_type.dart';
@@ -691,6 +692,11 @@ class VideoDetailController extends GetxController
     return bestVideo ?? videoList.first;
   }
 
+  String _videoSourceFor(VideoItem video) =>
+      data.usesGrpcStream(video.id)
+      ? video.playUrls.first
+      : VideoUtils.getCdnUrl(video.playUrls);
+
   /// 更新画质、音质
   void updatePlayer() {
     final currentVideoQa = this.currentVideoQa.value;
@@ -702,7 +708,7 @@ class VideoDetailController extends GetxController
       ..buffered.value = 0;
 
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
-    videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+    videoUrl = _videoSourceFor(firstVideo);
 
     /// 根据currentAudioQa 重新设置audioUrl
     if (currentAudioQa != null) {
@@ -731,25 +737,25 @@ class VideoDetailController extends GetxController
       final curCode = currentVideoQa.value?.code ?? 0;
       final sb = StringBuffer();
       sb.writeln('#cid=${cid.value}\tcurrent=$curCode\ttitle=$safeTitle');
-      final formats = data.supportFormats;
-      final dashVideos = data.dash?.video;
-      if (formats != null && formats.isNotEmpty) {
-        final seen = <int>{};
-        for (final f in formats) {
-          final q = f.quality;
-          if (q == null || !seen.add(q)) continue;
-          if (dashVideos != null && dashVideos.isNotEmpty) {
-            if (!dashVideos.any((v) => v.id == q)) continue;
-            final v = findVideoByQa(q);
-            final vUrl = VideoUtils.getCdnUrl(v.playUrls);
-            final aUrl = audioUrl ?? '';
-            final edl = aUrl.isNotEmpty
-                ? 'edl://!no_chapters;%${vUrl.length}%$vUrl;!new_stream;!no_chapters;%${aUrl.length}%$aUrl'
-                : vUrl;
-            final vq = VideoQuality.fromCode(q);
-            sb.writeln('$q\t${vq.shortDesc}\t${vq.desc}\t${v.width ?? 0}\t${v.height ?? 0}\t$edl');
+      final seen = <int>{};
+      for (final format in data.qualityMenuFormats) {
+        final q = format.quality;
+        if (q == null || !seen.add(q)) continue;
+        final vq = VideoQuality.fromCode(q);
+        if (!data.canSelectQuality(q)) {
+          final reason = data.unavailableQualityReason(q);
+          if (reason != null) {
+            sb.writeln('$q\t${vq.shortDesc}\t${vq.desc}\t0\t0\t\t$reason');
           }
+          continue;
         }
+        final v = findVideoByQa(q);
+        final vUrl = _videoSourceFor(v);
+        final aUrl = audioUrl ?? '';
+        final edl = aUrl.isNotEmpty
+            ? 'edl://!no_chapters;%${vUrl.length}%$vUrl;!new_stream;!no_chapters;%${aUrl.length}%$aUrl'
+            : vUrl;
+        sb.writeln('$q\t${vq.shortDesc}\t${vq.desc}\t${v.width ?? 0}\t${v.height ?? 0}\t$edl');
       }
       File('/data/data/com.example.piliplus/files/vr_qualities.tsv')
           .writeAsStringSync(sb.toString(), flush: true);
@@ -864,6 +870,7 @@ class VideoDetailController extends GetxController
     if (quality == -1) return;
     final result = await _getVideoUrl(quality);
     if (result case Success(:final response)) {
+      response.prepare4kQuality();
       data.dash!.video!.merge(response.dash?.video);
     }
   }
@@ -909,11 +916,78 @@ class VideoDetailController extends GetxController
       preferCodecs = isWiFi ? Pref.preferCodecs : Pref.preferCodecsCellular;
     }
 
+    final playAccount = Accounts.video;
+    final queryAid = aid;
+    final queryBvid = bvid;
+    final queryCid = cid.value;
+    final queryLanguage = currLang.value;
+    bool stillCurrent() =>
+        !isClosed &&
+        identical(Accounts.video, playAccount) &&
+        aid == queryAid &&
+        bvid == queryBvid &&
+        cid.value == queryCid &&
+        currLang.value == queryLanguage;
+
     final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
+    if (!stillCurrent()) return;
 
     if (result case Success(:final response)) {
       data = response;
-      if (data.dash != null) await _supplementVideoQualities();
+      if (data.dash != null) {
+        await _supplementVideoQualities();
+        if (!stillCurrent()) return;
+      }
+      data.prepare4kQuality();
+      if (isUgc && playAccount.isLogin && !data.hasPlayable4k) {
+        if (playAccount.accessKey?.isNotEmpty != true) {
+          data.grpc4kStatus = '当前播放账号缺少 App 登录凭据';
+        } else {
+          final requestedQuality = VideoQuality.super4K.code;
+          final trialRes = await VideoGrpc.playViewUnite(
+            aid: queryAid,
+            bvid: queryBvid,
+            cid: queryCid,
+            qn: requestedQuality,
+            fourk: true,
+            isNeedTrial: true,
+            voiceBalance: plPlayerController.enableAudioNormalization,
+            preferCodecs: preferCodecs,
+            fromScene: sourceType == SourceType.normal ? 'normal' : null,
+          );
+          if (!stillCurrent()) return;
+          if (trialRes case Success(:final response)) {
+            final result = data.merge4kFromPlayViewUnite(
+              response,
+              aid: queryAid,
+              cid: queryCid,
+            );
+            final vod = response.vodInfo;
+            final qualityCodes = vod.streamList
+                .map((stream) => stream.streamInfo.quality)
+                .where((quality) => quality > 0)
+                .toSet()
+                .toList()
+              ..sort((a, b) => b.compareTo(a));
+            data.grpc4kStatus = [
+              result.description,
+              'gRPC 0',
+              '请求档 $requestedQuality',
+              if (vod.quality > 0) '当前档 ${vod.quality}',
+              if (qualityCodes.isNotEmpty) '档位 ${qualityCodes.join('/')}',
+              PlayUrlModel.describeGrpc4kTracks(response),
+              PlayUrlModel.describeGrpcTrialInfo(response),
+              if (response.playArc.unknownFields.hasField(4))
+                'DRM 字段未识别',
+            ].join(' · ');
+          } else {
+            data.grpc4kStatus = switch (trialRes) {
+              Error(:final code) when code != null => 'gRPC 请求未成功（$code）',
+              _ => 'gRPC 请求未成功',
+            };
+          }
+        }
+      }
 
       languages.value = data.language?.items;
       currLang.value = data.curLanguage;
@@ -943,7 +1017,7 @@ class VideoDetailController extends GetxController
         );
       }
       final dash = data.dash;
-      if (dash == null) {
+      if (dash == null || dash.video?.isNotEmpty != true) {
         if (data.durl case final durl?) {
           // it will cause all files to be opened simultaneously
           if (durl.length > 1) {
@@ -1005,7 +1079,7 @@ class VideoDetailController extends GetxController
       currentDecodeFormats = targetDecode;
       currentVideoQa.value = VideoQuality.fromCode(targetQuality);
       _setVideoHeight();
-      videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+      videoUrl = _videoSourceFor(firstVideo);
 
       AudioItem? firstAudio;
       final audioList = dash.audio;
