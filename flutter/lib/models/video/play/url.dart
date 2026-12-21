@@ -221,13 +221,60 @@ class PlayUrlModel {
   static Iterable<String> _trackUrls(DashVideo track) =>
       [track.baseUrl, ...track.backupUrl].where(_isPlaybackUrl);
 
-  /// 展示诊断只报告地址是否存在，不包含链接或凭据。
-  static bool hasGrpc4kDashUrl(PlayViewUniteReply reply) =>
-      reply.vodInfo.streamList.any(
-        (stream) =>
-            stream.streamInfo.quality == _quality4k &&
-            _dashTracks(stream).any((track) => _trackUrls(track).isNotEmpty),
+  /// 只报告回包的结构和地址状态，不展示链接、凭据或未知字段内容。
+  static String describeGrpc4kTracks(PlayViewUniteReply reply) {
+    String addressState(Iterable<String> urls) {
+      if (urls.any(_isPlaybackUrl)) return '有 HTTP(S) 地址';
+      if (urls.any((url) => url.isNotEmpty)) return '地址格式不支持';
+      return '无地址';
+    }
+
+    final descriptions = <String>{};
+    for (final stream in reply.vodInfo.streamList) {
+      final metadata = stream.streamInfo;
+      if (metadata.quality != _quality4k) continue;
+      final content = switch (stream.whichContent()) {
+        Stream_Content.dashVideo =>
+          'DASH ${addressState([stream.dashVideo.baseUrl, ...stream.dashVideo.backupUrl])}',
+        Stream_Content.multiDashVideo =>
+          '多轨 DASH ${addressState([
+            for (final track in stream.multiDashVideo.dashVideos) ...[track.baseUrl, ...track.backupUrl],
+          ])}',
+        Stream_Content.segmentVideo =>
+          '分段 ${addressState([
+            for (final segment in stream.segmentVideo.segment) ...[segment.url, ...segment.backupUrl],
+          ])}',
+        Stream_Content.notSet => '无已知载荷',
+      };
+      descriptions.add(
+        [
+          content,
+          if (metadata.hasNeedVip()) 'VIP 标记 ${metadata.needVip ? '有' : '无'}',
+          if (metadata.unknownFields.hasField(4))
+            '流错误类型未识别'
+          else if (metadata.errCode != PlayErr.NoErr)
+            '流错误 ${metadata.errCode.value}',
+          if (stream.unknownFields.isNotEmpty) '含未识别流字段',
+        ].join('，'),
       );
+    }
+    return descriptions.isEmpty
+        ? '120 无流条目'
+        : '120 ${descriptions.join(' / ')}';
+  }
+
+  static String describeGrpcTrialInfo(PlayViewUniteReply reply) {
+    if (!reply.hasQnTrialInfo()) {
+      return reply.unknownFields.hasField(7) ? '试看信息 7 号字段类型未识别' : '试看信息 无';
+    }
+    final trial = reply.qnTrialInfo;
+    final grant = !trial.hasTrialAble()
+        ? '未给出许可状态'
+        : trial.trialAble
+        ? '允许'
+        : '未允许';
+    return '试看信息 有（$grant${trial.hasTrialQualityType() ? '，类型 ${trial.trialQualityType}' : ''}）';
+  }
 
   /// 120 来自选中档位或流信息。试看类型只描述会话的试看种类。
   Trial4kResult merge4kFromPlayViewUnite(
@@ -364,7 +411,9 @@ class PlayUrlModel {
       ..merge(videos);
     if (has4kTrial) trialInfo = info;
     _usesGrpc4k = true;
-    return finish(has4kTrial ? Trial4kResult.available : Trial4kResult.ordinary);
+    return finish(
+      has4kTrial ? Trial4kResult.available : Trial4kResult.ordinary,
+    );
   }
 
   @pragma('vm:notify-debugger-on-exception')

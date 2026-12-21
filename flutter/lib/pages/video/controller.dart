@@ -943,11 +943,12 @@ class VideoDetailController extends GetxController
         if (playAccount.accessKey?.isNotEmpty != true) {
           data.grpc4kStatus = '当前播放账号缺少 App 登录凭据';
         } else {
+          final requestedQuality = VideoQuality.super4K.code;
           final trialRes = await VideoGrpc.playViewUnite(
             aid: queryAid,
             bvid: queryBvid,
             cid: queryCid,
-            qn: VideoQuality.super4K.code,
+            qn: requestedQuality,
             fourk: true,
             isNeedTrial: true,
             voiceBalance: plPlayerController.enableAudioNormalization,
@@ -967,17 +968,16 @@ class VideoDetailController extends GetxController
                 .toSet()
                 .toList()
               ..sort((a, b) => b.compareTo(a));
-            final trial = response.qnTrialInfo;
             data.grpc4kStatus = [
               result.description,
               'gRPC 0',
+              '请求档 $requestedQuality',
               if (vod.quality > 0) '当前档 ${vod.quality}',
               if (qualityCodes.isNotEmpty) '档位 ${qualityCodes.join('/')}',
-              '4K DASH 地址 ${PlayUrlModel.hasGrpc4kDashUrl(response) ? '有' : '无'}',
-              if (response.hasQnTrialInfo())
-                '试看信息 有（${trial.trialAble ? '允许' : '未允许'}${trial.hasTrialQualityType() ? '，类型 ${trial.trialQualityType}' : ''}）'
-              else
-                '试看信息 无',
+              PlayUrlModel.describeGrpc4kTracks(response),
+              PlayUrlModel.describeGrpcTrialInfo(response),
+              if (response.playArc.unknownFields.hasField(4))
+                'DRM 字段未识别',
             ].join(' · ');
           } else {
             data.grpc4kStatus = switch (trialRes) {
