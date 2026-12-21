@@ -3,7 +3,14 @@ import 'dart:math' show max, min;
 import 'package:PiliPlus/grpc/bilibili/app/playerunite/v1.pb.dart'
     show PlayViewUniteReply;
 import 'package:PiliPlus/grpc/bilibili/playershared.pb.dart'
-    show BizType, DashVideo, DrmTechType, PlayErr, QnTrialInfo, Stream_Content;
+    show
+        BizType,
+        DashVideo,
+        DrmTechType,
+        PlayErr,
+        QnTrialInfo,
+        Stream,
+        Stream_Content;
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
@@ -12,8 +19,11 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 
 enum Trial4kResult {
   available('服务端已下发可播放的 4K 试看流', null),
+  ordinary('服务端已下发可播放的普通 4K 流', null),
   notGranted('服务端未明确授予本次 4K 试看', '未获试看'),
-  restricted('服务端回复含试看限制', '播放受限'),
+  unboundGrant('服务端给出了试看许可，当前回复无法对应到 4K', '许可未对应 4K'),
+  limitedTrial('已获 4K 试看，当前普通切档不支持服务端的次数或区间规则', '限次或区间试看'),
+  restricted('服务端回复含播放限制', '播放受限'),
   noStream('服务端未提供可用于当前播放器的 4K 流', '无可播放流');
 
   const Trial4kResult(this.description, this.unavailableReason);
@@ -76,22 +86,22 @@ class PlayUrlModel {
   TrialInfo? trialInfo;
 
   static final _quality4k = VideoQuality.super4K.code;
-  bool _usesGrpcTrial4k = false;
+  bool _usesGrpc4k = false;
   bool _advertised4k = false;
   bool _ordinary4kRestricted = false;
   Trial4kResult? _grpc4kResult;
   String? grpc4kStatus;
 
   bool isTrialQuality(int? qualityCode) {
+    if (qualityCode == null) return false;
+    if (usesGrpcStream(qualityCode))
+      return _grpc4kResult == Trial4kResult.available;
     final info = trialInfo;
-    return qualityCode != null &&
-        info != null &&
-        info.trialAble &&
-        info.trialQualityType == qualityCode;
+    return info != null && info.trialAble && info.qualityCode == qualityCode;
   }
 
-  bool usesGrpcTrialStream(int qualityCode) =>
-      _usesGrpcTrial4k && qualityCode == _quality4k;
+  bool usesGrpcStream(int qualityCode) =>
+      _usesGrpc4k && qualityCode == _quality4k;
 
   static bool _isPlaybackUrl(String url) {
     final parsed = Uri.tryParse(url);
@@ -122,7 +132,7 @@ class PlayUrlModel {
       _advertised4k ||
       quality == _quality4k ||
       acceptQuality?.contains(_quality4k) == true ||
-      trialInfo?.trialQualityType == _quality4k ||
+      trialInfo?.qualityCode == _quality4k ||
       supportFormats?.any((format) => format.quality == _quality4k) == true ||
       dash?.video?.any((video) => video.id == _quality4k) == true;
 
@@ -162,13 +172,14 @@ class PlayUrlModel {
     final videos = dash?.video;
     final tracks = videos?.where((video) => video.id == _quality4k);
     final hasTrialLimit =
-        info?.trialQualityType == _quality4k &&
-        info?.requiresRestrictedPlayback == true;
+        info?.requiresRestrictedPlayback == true &&
+        (info?.qualityCode == _quality4k ||
+            (info?.trialAble == true && tracks?.isNotEmpty == true));
     final onlyProtectedTracks =
         tracks?.any((video) => video.requiresDrm) == true &&
         tracks?.any(_hasUsable4kTrack) != true;
     _ordinary4kRestricted =
-        !_usesGrpcTrial4k && (hasTrialLimit || onlyProtectedTracks);
+        !_usesGrpc4k && (hasTrialLimit || onlyProtectedTracks);
     videos?.removeWhere(
       (video) =>
           video.id == _quality4k &&
@@ -200,8 +211,26 @@ class PlayUrlModel {
     }
   }
 
-  /// 记录服务端给出的档位，只合并明确许可且可用的 4K 试看流。
-  Trial4kResult mergeTrialFromPlayViewUnite(
+  static Iterable<DashVideo> _dashTracks(Stream stream) =>
+      switch (stream.whichContent()) {
+        Stream_Content.dashVideo => [stream.dashVideo],
+        Stream_Content.multiDashVideo => stream.multiDashVideo.dashVideos,
+        _ => const [],
+      };
+
+  static Iterable<String> _trackUrls(DashVideo track) =>
+      [track.baseUrl, ...track.backupUrl].where(_isPlaybackUrl);
+
+  /// 展示诊断只报告地址是否存在，不包含链接或凭据。
+  static bool hasGrpc4kDashUrl(PlayViewUniteReply reply) =>
+      reply.vodInfo.streamList.any(
+        (stream) =>
+            stream.streamInfo.quality == _quality4k &&
+            _dashTracks(stream).any((track) => _trackUrls(track).isNotEmpty),
+      );
+
+  /// 120 来自选中档位或流信息。试看类型只描述会话的试看种类。
+  Trial4kResult merge4kFromPlayViewUnite(
     PlayViewUniteReply reply, {
     required int aid,
     required int cid,
@@ -213,26 +242,23 @@ class PlayUrlModel {
         (replyCid > 0 && replyCid != cid)) {
       return Trial4kResult.notGranted;
     }
-    final trial = reply.qnTrialInfo;
+
     final vod = reply.vodInfo;
+    final qualities = vod.streamList
+        .map((stream) => stream.streamInfo.quality)
+        .where((code) => code > 0)
+        .toSet();
     _advertised4k =
         advertises4k ||
-        trial.trialQualityType == _quality4k ||
         vod.quality == _quality4k ||
-        vod.streamList.any((stream) => stream.streamInfo.quality == _quality4k);
+        qualities.contains(_quality4k);
 
     Trial4kResult finish(Trial4kResult result) {
       _grpc4kResult = result;
       return result;
     }
 
-    if (!trial.trialAble || trial.trialQualityType != _quality4k) {
-      return finish(Trial4kResult.notGranted);
-    }
-    final info = TrialInfo.fromQnTrialInfo(trial);
-    // 现有 Flutter 和 VR 普通切档不能执行单独的试看次数或区间。
     if (_ordinary4kRestricted ||
-        info.requiresRestrictedPlayback ||
         arc.isPreview ||
         arc.drmTechType != DrmTechType.UNKNOWN_DRM ||
         (arc.videoType != BizType.BIZ_TYPE_UNKNOWN &&
@@ -241,11 +267,32 @@ class PlayUrlModel {
     }
 
     final target = dash?.video;
-    if (!reply.hasVodInfo() || target == null)
+    if (!reply.hasVodInfo() || target == null) {
       return finish(Trial4kResult.noStream);
+    }
+
+    final trial = reply.qnTrialInfo;
+    final boundTo4k =
+        vod.quality == _quality4k ||
+        (vod.quality == 0 &&
+            qualities.length == 1 &&
+            qualities.contains(_quality4k));
+    final info = reply.hasQnTrialInfo()
+        ? TrialInfo.fromQnTrialInfo(
+            trial,
+            qualityCode: boundTo4k ? _quality4k : null,
+          )
+        : null;
+    final has4kTrial = boundTo4k && info?.trialAble == true;
+    if (has4kTrial && info!.requiresRestrictedPlayback) {
+      return finish(Trial4kResult.limitedTrial);
+    }
+
     final videos = <VideoItem>[];
     final quality = VideoQuality.super4K;
     bool restrictedTrack = false;
+    bool needsGrant = false;
+    bool grantUnbound = false;
     for (final stream in vod.streamList) {
       if (!stream.hasStreamInfo()) continue;
       final metadata = stream.streamInfo;
@@ -259,12 +306,21 @@ class PlayUrlModel {
         continue;
       }
 
-      final Iterable<DashVideo> tracks = switch (stream.whichContent()) {
-        Stream_Content.dashVideo => [stream.dashVideo],
-        Stream_Content.multiDashVideo => stream.multiDashVideo.dashVideos,
-        _ => const [],
-      };
-      for (final track in tracks) {
+      if (metadata.needVip && !has4kTrial) {
+        if (info?.trialAble == true) {
+          grantUnbound = true;
+        } else {
+          needsGrant = true;
+        }
+        continue;
+      }
+      if (info?.trialAble == true && vod.quality == 0 && !boundTo4k) {
+        // 许可存在且响应未选定画质时，不能把有歧义的流当作普通流。
+        grantUnbound = true;
+        continue;
+      }
+
+      for (final track in _dashTracks(stream)) {
         if (track.widevinePssh.isNotEmpty || track.bilidrmUri.isNotEmpty) {
           restrictedTrack = true;
           continue;
@@ -276,10 +332,7 @@ class PlayUrlModel {
           _ => null,
         };
         if (codec == null) continue;
-        final urls = [
-          track.baseUrl,
-          ...track.backupUrl,
-        ].where(_isPlaybackUrl).toList();
+        final urls = _trackUrls(track).toList();
         if (urls.isEmpty) continue;
         videos.add(
           VideoItem(
@@ -297,19 +350,21 @@ class PlayUrlModel {
         );
       }
     }
+
     if (videos.isEmpty) {
-      return finish(
-        restrictedTrack ? Trial4kResult.restricted : Trial4kResult.noStream,
-      );
+      if (restrictedTrack) return finish(Trial4kResult.restricted);
+      if (grantUnbound) return finish(Trial4kResult.unboundGrant);
+      if (needsGrant) return finish(Trial4kResult.notGranted);
+      return finish(Trial4kResult.noStream);
     }
 
     _ensure4kFormat(videos);
     target
       ..removeWhere((video) => video.id == quality.code)
       ..merge(videos);
-    trialInfo = info;
-    _usesGrpcTrial4k = true;
-    return finish(Trial4kResult.available);
+    if (has4kTrial) trialInfo = info;
+    _usesGrpc4k = true;
+    return finish(has4kTrial ? Trial4kResult.available : Trial4kResult.ordinary);
   }
 
   @pragma('vm:notify-debugger-on-exception')
@@ -367,7 +422,7 @@ class PlayUrlModel {
         json['high_definition_trial_info'] ??
         json['trial_info'];
     if (trialJson is Map<String, dynamic>) {
-      trialInfo = TrialInfo.fromJson(trialJson);
+      trialInfo = TrialInfo.fromJson(trialJson, qualityCode: quality);
     }
     // debug
     // final clipInfoList = [
@@ -717,7 +772,8 @@ class TrialInfo {
     this.remainingTimes,
     this.start,
     this.timeLength,
-    this.trialQualityType = 0,
+    this.trialKind,
+    this.qualityCode,
     this.startToast,
     this.endToast,
     this.tipBtnText,
@@ -728,7 +784,8 @@ class TrialInfo {
   final int? remainingTimes;
   final int? start;
   final int? timeLength;
-  final int trialQualityType;
+  final int? trialKind;
+  final int? qualityCode;
   final String? startToast;
   final String? endToast;
   final String? tipBtnText;
@@ -737,7 +794,7 @@ class TrialInfo {
   bool get requiresRestrictedPlayback =>
       remainingTimes != null || (start ?? 0) > 0 || (timeLength ?? 0) > 0;
 
-  factory TrialInfo.fromQnTrialInfo(QnTrialInfo info) {
+  factory TrialInfo.fromQnTrialInfo(QnTrialInfo info, {int? qualityCode}) {
     final startText = info.hasStartToast() && info.startToast.text.isNotEmpty
         ? info.startToast.text
         : null;
@@ -757,7 +814,8 @@ class TrialInfo {
       remainingTimes: info.hasRemainingTimes() ? info.remainingTimes : null,
       start: info.hasStart() ? info.start : null,
       timeLength: info.hasTimeLength() ? info.timeLength : null,
-      trialQualityType: info.trialQualityType,
+      trialKind: info.hasTrialQualityType() ? info.trialQualityType : null,
+      qualityCode: qualityCode,
       startToast: startText,
       endToast: endText,
       tipBtnText: btnText,
@@ -765,7 +823,7 @@ class TrialInfo {
     );
   }
 
-  factory TrialInfo.fromJson(Map<String, dynamic> json) {
+  factory TrialInfo.fromJson(Map<String, dynamic> json, {int? qualityCode}) {
     String? readToast(dynamic raw) {
       if (raw is String && raw.isNotEmpty) return raw;
       if (raw is Map<String, dynamic>) {
@@ -781,7 +839,8 @@ class TrialInfo {
       remainingTimes: (json['remaining_times'] as num?)?.toInt(),
       start: (json['start'] as num?)?.toInt(),
       timeLength: (json['time_length'] as num?)?.toInt(),
-      trialQualityType: (json['trial_quality_type'] as num?)?.toInt() ?? 0,
+      trialKind: (json['trial_quality_type'] as num?)?.toInt(),
+      qualityCode: qualityCode,
       startToast: readToast(json['start_toast']),
       endToast: readToast(json['end_toast']),
       tipBtnText: tipBtn is Map<String, dynamic>

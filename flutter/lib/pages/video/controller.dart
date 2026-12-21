@@ -693,7 +693,7 @@ class VideoDetailController extends GetxController
   }
 
   String _videoSourceFor(VideoItem video) =>
-      data.usesGrpcTrialStream(video.id)
+      data.usesGrpcStream(video.id)
       ? video.playUrls.first
       : VideoUtils.getCdnUrl(video.playUrls);
 
@@ -955,7 +955,7 @@ class VideoDetailController extends GetxController
           );
           if (!stillCurrent()) return;
           if (trialRes case Success(:final response)) {
-            final result = data.mergeTrialFromPlayViewUnite(
+            final result = data.merge4kFromPlayViewUnite(
               response,
               aid: queryAid,
               cid: queryCid,
@@ -970,10 +970,14 @@ class VideoDetailController extends GetxController
             final trial = response.qnTrialInfo;
             data.grpc4kStatus = [
               result.description,
+              'gRPC 0',
               if (vod.quality > 0) '当前档 ${vod.quality}',
               if (qualityCodes.isNotEmpty) '档位 ${qualityCodes.join('/')}',
-              if (trial.trialQualityType > 0)
-                '试看档 ${trial.trialQualityType}（${trial.trialAble ? '允许' : '未允许'}）',
+              '4K DASH 地址 ${PlayUrlModel.hasGrpc4kDashUrl(response) ? '有' : '无'}',
+              if (response.hasQnTrialInfo())
+                '试看信息 有（${trial.trialAble ? '允许' : '未允许'}${trial.hasTrialQualityType() ? '，类型 ${trial.trialQualityType}' : ''}）'
+              else
+                '试看信息 无',
             ].join(' · ');
           } else {
             data.grpc4kStatus = switch (trialRes) {
